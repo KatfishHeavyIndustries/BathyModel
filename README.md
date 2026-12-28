@@ -1,4 +1,4 @@
-# BathyModel v1.1
+# BathyModel v1.2
 
 **© Katfish Heavy Industries**
 
@@ -12,12 +12,14 @@ Not intended for portfolio or city-scale datasets.
 ## Contents
 
 - [Overview](#overview)
+- [What's New in v1.2](#whats-new-in-v12)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Input File Formats](#input-file-formats)
 - [Using the GUI](#using-the-gui)
 - [Parameters](#parameters)
 - [Multi-File Merge](#multi-file-merge)
+- [Multi-Part Print Tiling](#multi-part-print-tiling)
 - [Log Output Reference](#log-output-reference)
 - [Troubleshooting](#troubleshooting)
 - [File Naming Convention](#file-naming-convention)
@@ -50,11 +52,35 @@ vertical exaggeration makes relief visible at print scale.
 
 ---
 
+## What's New in v1.2
+
+### New input formats
+- **GeoTIFF** (`.tif` / `.tiff`) — reads NOAA/USGS gridded bathymetry including CUDEM tiles. Uses rasterio when installed; falls back to a built-in PIL reader for standard projected files.
+- **Variable-Resolution BAG** — full native-resolution reconstruction of VR refinement layers, replacing the coarse supergrid-only read of v1.1. A 29 m supergrid BAG may now load at 2 m native resolution.
+
+### New output features
+- **Scale bar** — a physical scale bar with end ticks and a distance label is embossed into the base alongside the text label, making the printed model self-documenting.
+- **Multi-part tiling** — models larger than the print bed are automatically split into interlocking tiles with hemispherical alignment pins and sockets.
+
+### Workflow improvements
+- **Parameter presets** — save and reload named parameter sets (Z-exag, base thickness, recess depth, font size, spacing) across sessions.
+- **Processing history log** — every successful run is appended to `BathyModel_history.log` next to the exe with timestamp, inputs, parameters, and triangle count.
+- **Max Resolution control** — cap the point density loaded from large BAG or GeoTIFF files to limit memory and processing time.
+
+### Input robustness
+- **CSV header tolerance** — files with a text header row load cleanly without errors.
+- **Variable column count** — files with 4 or 5 columns (e.g. MBES exports with uncertainty or intensity columns) load correctly; only X, Y, Z are used.
+- **Metric XYZ detection** — UTM-projected XYZ files are now correctly identified as metres rather than feet, fixing scale bar labels and scale readout for MBES exports.
+- **Mixed-resolution merge** — the edge filter now reliably preserves triangles from coarser secondary surveys when merging files with very different point spacings.
+- **Merge overlap warning** — a warning is logged when two surveys overlap by more than 20% of the smaller survey's footprint, flagging likely same-area time-series merges.
+
+---
+
 ## Installation
 
 ### Distributed executable (recommended)
 
-1. Copy `BathyModelV1.1.rar` within a folder of your choice, e.g. `F:\BathyModel\`
+1. Copy `BathyModelV1.2.rar` within a folder of your choice, e.g. `F:\BathyModel\`
 2. Uncompress the file, and run the .exe
 3. Example Files are included from various sources in the \XYZ Files Folder.
 
@@ -65,8 +91,11 @@ No Python installation required.
 **Requirements:** Python 3.9+
 
 ```
-pip install numpy scipy pillow pypdf h5py
+pip install numpy scipy pillow pypdf h5py rasterio
 ```
+
+rasterio is optional — GeoTIFF files will load via the built-in PIL fallback
+reader if rasterio is not installed, with full CRS support available when it is.
 
 **Run:**
 
@@ -80,7 +109,7 @@ python BathyModel.py
 
 1. Launch `BathyModel.exe`
 2. Click **Browse…** next to *.XYZ File(s) Location* and select your survey file
-   — `.xyz`, `.txt`, `.pdf`, and `.bag` are all accepted
+   — `.xyz`, `.txt`, `.pdf`, `.bag`, and `.tif`/`.tiff` are all accepted
 3. The Label and STL output path auto-fill from the filename
 4. Adjust parameters if needed (defaults work well for 15 ft grid files)
 5. Click **Generate STL ▶**
@@ -95,7 +124,7 @@ browse to the file and BathyModel handles the rest.
 
 ### Standard XYZ  (`.xyz`)
 
-Tab- or space-delimited, three columns, no header:
+Tab-, space-, or comma-delimited, at least three columns:
 
 ```
 X           Y           Z
@@ -103,9 +132,26 @@ X           Y           Z
 1234568.12  456789.45   -13.1
 ```
 
-Coordinates must be in a projected system (State Plane, UTM, etc.) where
-X and Y are in feet or metres. Decimal-degree lat/lon will produce a
-distorted or unusably small model — use NOAA format for those files.
+**Header rows** — files with a text header row are handled automatically.
+BathyModel detects non-numeric first lines and skips them:
+```
+  Skipped header row
+```
+
+**Extra columns** — files with 4 or 5 columns (point ID, uncertainty, intensity,
+etc.) load correctly. Only the first three columns (X, Y, Z) are used:
+```
+  4-column file — using first 3 (X, Y, Z), ignoring extra columns
+```
+
+**Coordinate units** — BathyModel auto-detects whether coordinates are in
+survey feet or metres by checking the easting range:
+- UTM easting (< 1,100,000) with northing > 1,500,000 → **metres** detected
+- US State Plane feet (easting typically > 1,000,000 ft) → **feet** detected
+
+The detected unit is logged and used for the scale readout and scale bar label.
+If the heuristic misfires on an unusual projection, leave the Nominal Grid
+Spacing blank and the edge filter will auto-estimate from the data.
 
 Z values may be negative (depth below datum) or positive (depth below surface).
 BathyModel detects the sign convention automatically.
@@ -163,23 +209,29 @@ NOAA's standard format for gridded multibeam survey products. BAG files
 contain a regular elevation grid at the survey's native resolution and are
 significantly higher quality than the sounding data embedded in GeoImage PDFs.
 
-BathyModel reads the supergrid elevation layer, extracts the bounding box
-from the embedded ISO 19115 metadata, and projects geographic coordinates
-to metres where needed.
-
-```
-⚑  BAG format detected — Variable Resolution (VR) — supergrid only
-    Full VR refinement support coming in v1.2
-✓  Supergrid: 512 × 512 cells   approx. resolution: 29 m
-   Valid soundings: 64,525
-```
+**Standard BAGs** are read directly from the supergrid elevation layer.
 
 **Variable Resolution (VR) BAGs** — modern NOAA surveys use the VR variant
-which stores data at multiple resolutions. BathyModel currently reads the
-coarse supergrid layer only. Full native-resolution VR support is planned
-for v1.2 and will dramatically improve model detail.
+which stores data at multiple resolutions. BathyModel v1.2 reconstructs the
+full native-resolution refinement layers, which can be 8×–32× finer than the
+supergrid:
 
-**Where to get BAG files** — search for your survey number at:
+```
+⚑  BAG format detected — Variable Resolution (VR)
+✓  Supergrid: 512 × 512 cells   native resolution: 2.0 m
+   Reading refinement layers ...
+   Reconstructed: 4,218,903 points from 89,241 non-empty cells
+```
+
+If the VR field names in a particular file don't match the OGC BAG spec,
+BathyModel falls back to the supergrid and logs the available field names
+so the issue can be reported.
+
+**Max Resolution** — for very large VR BAGs (10M+ points), set the Max
+Resolution field in Parameters to limit memory use. Only refinement cells
+at or coarser than the specified value are read; finer cells are skipped.
+
+**Where to get BAG files:**
 https://www.ncei.noaa.gov/maps/bathymetry/
 
 **Note:** BAG support requires the `h5py` library, included in the distributed
@@ -188,6 +240,27 @@ exe. If running from source: `pip install h5py`
 The Nominal Grid Spacing field is cleared automatically when a `.bag` file
 is selected.
 
+### GeoTIFF  (`.tif` / `.tiff`)
+
+NOAA and USGS distribute gridded bathymetry as GeoTIFF, including the
+Continuously Updated Digital Elevation Model (CUDEM) which covers the entire
+US coastal zone at 1/9 arc-second (~3 m) resolution.
+
+```
+⚑  GeoTIFF detected — 14400×7200 grid
+✓  12,847,203 valid cells loaded
+```
+
+Geographic (lat/lon) CRS files are projected to metres automatically.
+Standard TIFF geotransform tags are used to recover coordinates.
+
+**rasterio** — install for full CRS support (`pip install rasterio`). Without
+it, a built-in PIL fallback reader handles standard projected GeoTIFFs. Files
+with unusual CRS or rotated grids require rasterio.
+
+The Nominal Grid Spacing field is cleared automatically when a `.tif` or
+`.tiff` file is selected.
+
 ---
 
 ## Using the GUI
@@ -195,15 +268,16 @@ is selected.
 ### Input section
 
 **.XYZ File(s) Location** — browse to one or more survey files. Accepts
-`.xyz`, `.txt`, `.pdf`, and `.bag`. Multi-select is supported for batch or
-merge processing.
+`.xyz`, `.txt`, `.pdf`, `.bag`, `.tif`, and `.tiff`. Multi-select is
+supported for batch or merge processing.
 
-**Nominal Grid Spacing (ft)** — the survey's point spacing. Leave at 15 for
-standard 15×15 ft Shoal Bias files. Leave blank to auto-estimate from the
-data. Cleared automatically for NOAA `.txt`, `.pdf`, and `.bag` files since
-those work in metres. Used to set the maximum triangle edge length filter;
-too small causes holes at survey boundaries, too large allows phantom
-triangles spanning gaps.
+**Nominal Grid Spacing** — the survey's point spacing in the file's
+coordinate units (feet for State Plane surveys, metres for UTM/BAG/GeoTIFF).
+Leave at 15 for standard 15×15 ft Shoal Bias files. Leave blank to
+auto-estimate from the data. Cleared automatically for NOAA `.txt`, `.pdf`,
+`.bag`, `.tif`, and `.tiff` files. Used to set the maximum triangle edge
+length filter; too small causes holes at survey boundaries, too large allows
+phantom triangles spanning gaps.
 
 **Multi-file mode** — appears automatically when more than one file is
 selected. See [Multi-File Merge](#multi-file-merge) below.
@@ -212,8 +286,15 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 
 | Parameter | Default | Description |
 |---|---|---|
+| Preset | — | Load or save a named parameter set. See below. |
 | Z-Height Exaggeration | 3.0 | Vertical scale multiplier. Increase for very flat surveys. |
 | Base Padding Thickness (mm) | 5.0 | Thickness of the flat base below the deepest point. |
+| Max Resolution (m) | blank | Cap point density for large BAG/GeoTIFF files. Blank = full resolution. Recommend 4–8 for very large VR BAGs. |
+
+**Presets** — the Preset row lets you save the current parameter values under
+a name and reload them in future sessions. Save prompts for a name; Delete
+confirms before removing. Preset values cover Z-exag, base thickness, recess
+depth, font size, and spacing — not label text, which is survey-specific.
 
 ### Label section
 
@@ -222,6 +303,12 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 | Label Text | (from filename) | Text recessed into the bottom face. Leave blank for a flat base. |
 | Font Size (pt) | 14 | Rendered using DejaVu Sans Bold. |
 | Text Recess Depth (mm) | 1.5 | Depth of the recessed label into the base. |
+| Emboss scale bar on base | ✓ on | Adds a physical scale bar with distance label to the opposite end of the base from the label text. |
+
+### Tiling section
+
+Appears automatically when a BAG or GeoTIFF is selected, or when Merge mode
+is active. See [Multi-Part Print Tiling](#multi-part-print-tiling) for details.
 
 ### Output section
 
@@ -269,6 +356,22 @@ Auto-thinning: spacing 0.312mm < 1.0mm — thinning to 1.0mm grid (shoal bias)
 12,450 → 3,891 points after thinning
 ```
 
+### Mixed-resolution merges
+
+When merging surveys with different point spacings (e.g. a 15 ft facility survey
+with a 3 ft MBES survey), BathyModel detects the bimodal edge distribution and
+raises the edge filter floor to the coarser survey's spacing, preventing the
+finer survey from dominating the filter and cutting the coarser survey's
+triangles. This is logged when detected:
+
+```
+  Mixed-resolution data detected — coarser spacing: 1.15mm (0.5% of edges)
+```
+
+If you see unexpected holes in a merged model, check that the Nominal Grid
+Spacing field is set to the coarser survey's value, or leave it blank for
+auto-detection.
+
 ---
 
 ## Multi-File Merge
@@ -282,15 +385,31 @@ processed independently and produces its own STL in `STL Files\`.
 **Merge into single model** — all selected files are concatenated into a
 single point cloud and processed as one job, producing one STL. The Label and
 output path fields re-enable so you can set them for the merged result. The
-output filename defaults to `<first_file>_merged.stl`.
+output filename defaults to `<first_file>_merged.stl`. The Tiling section
+also becomes available in merge mode.
 
 ### When to use merge
 
 Merge is intended for complementary surveys of the same geographic area —
 for example, a port authority survey of one side of a pier combined with a
 NOAA survey of the channel alongside it. All file formats (`.xyz`, `.txt`,
-`.pdf`, `.bag`) can be mixed in a merge — NOAA formats are projected to metres
-before concatenation.
+`.pdf`, `.bag`, `.tif`) can be mixed in a merge — NOAA and metric formats are
+projected to metres before concatenation.
+
+### Overlap warning
+
+When the overlap between two surveys exceeds 20% of the smaller survey's area,
+BathyModel warns that the surveys may be from different time periods of the
+same location rather than adjacent areas:
+
+```
+  ⚠  Large overlap detected (55% of smaller survey)
+     Shoal bias applied in overlap zone — if surveys are from
+     different time periods, consider processing separately
+```
+
+Shoal bias means the shallowest sounding wins in any overlap zone, which is
+correct for adjacent surveys but may blend time-series data in unexpected ways.
 
 ### Coordinate compatibility check
 
@@ -324,12 +443,53 @@ Loading <2-file merge> ...
 
 ---
 
+## Multi-Part Print Tiling
+
+For surveys whose model footprint exceeds the print bed size, BathyModel can
+automatically split the output into interlocking tiles. The Tiling section
+appears in the GUI when a BAG or GeoTIFF is selected, and whenever Merge mode
+is active (the primary use case is bay-wide BAG merges).
+
+### How it works
+
+The model footprint is divided into a grid of tiles each fitting within the
+specified tile size. Adjacent tiles share a 5mm overlap zone. At each shared
+edge midpoint, a hemispherical alignment pin is added to one tile and a
+matching socket to the neighbour, so assembled tiles are spatially accurate.
+
+```
+┌──────────┬──────────┐
+│  Tile 1  │  Tile 2  │
+│       ●──┼──○       │  ← pin / socket at each shared edge midpoint
+│          │          │
+└──────────┴──────────┘
+```
+
+Each tile is written as a separate STL:
+
+```
+survey_merged_tile_1_1.stl
+survey_merged_tile_1_2.stl
+```
+
+### Tiling options
+
+| Option | Default | Description |
+|---|---|---|
+| Split into tiles | off | Enable tiling. If the model fits within one tile, a single file is written. |
+| Tile size (mm) | 190 | Maximum XY dimension per tile. Set to your printer's usable bed size. |
+| Alignment pins | on | Add hemisphere pins and sockets at shared edges. |
+| Pin diameter (mm) | 3.0 | Pin hemisphere diameter. Match to your printer's capability. |
+
+---
+
 ## Log Output Reference
 
 A typical successful run produces output like this:
 
 ```
 Loading CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.xyz ...
+  Detected survey-feet coordinates
   2,879 points   Z ∈ [0.01, 29.30] ft
   Footprint : 121.0 × 200.0 mm
   Scale     : 1 mm = 47.2 ft  (1 : 566)
@@ -341,6 +501,7 @@ Triangulating 2,879 points ...
 Building bottom face ...
   Label 'Pier 35 · SF Bay' — 128×14 cells at 14pt
   Placed 1,247/1,251 pixels inside footprint
+  Scale bar: 1000 ft  (21.2 mm)
   6,280 bottom cells
 Writing STL Files\CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.stl ...
 
@@ -348,8 +509,11 @@ Writing STL Files\CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.stl ...
 ```
 
 **Scale line** — reports the real-world distance per mm of model and the
-dimensionless ratio. Unit is `ft` for standard XYZ files and `m` for
-NOAA-projected and BAG data.
+dimensionless ratio. Unit is `ft` for State Plane feet files and `m` for
+metric and NOAA-projected data.
+
+**Scale bar** — the chosen distance and bar width in mm are logged. The bar
+appears on the opposite end of the base from the label text.
 
 **Boundary loops** — the number of closed boundary edges found. A single
 convex survey typically has 1 loop. Pier surveys with structural gaps (e.g.
@@ -364,18 +528,34 @@ BathyModel uses the cross-track spacing for the edge filter in this case:
   (along-track: 0.38mm, cross-track: 4.21mm)
 ```
 
-**BAG log example:**
+**Mixed-resolution data detected** — shown when a merged dataset contains a
+secondary survey with a coarser point spacing:
+
+```
+  Mixed-resolution data detected — coarser spacing: 1.15mm (0.5% of edges)
+```
+
+**BAG log example (VR):**
 
 ```
 Loading H13541_MB_VR_MLLW_1of1.bag ...
-⚑  BAG format detected — Variable Resolution (VR) — supergrid only
-    Full VR refinement support coming in v1.2
-✓  Supergrid: 512 × 512 cells   approx. resolution: 29 m
-   Valid soundings: 64,525
-  64,525 points   Z ∈ [-56.42, -1.10] m
+⚑  BAG format detected — Variable Resolution (VR)
+✓  Supergrid: 512 × 512 cells   native resolution: 2.0 m
+   Reading refinement layers ...
+   Reconstructed: 4,218,903 points from 89,241 non-empty cells
+  4,218,903 points   Z ∈ [-56.42, -1.10] m
   Footprint : 145.0 × 200.0 mm
   Scale     : 1 mm = 75.4 m  (1 : 75,400)
   Z range   : 5.0 – 13.2 mm  (×3.0 exaggeration)
+```
+
+**GeoTIFF log example:**
+
+```
+Loading Chandeleur_Islands_CUDEM_1m.tif ...
+⚑  GeoTIFF detected — 14400×7200 grid
+   Detected metric coordinates (UTM/projected metres)
+✓  12,847,203 valid cells loaded
 ```
 
 ---
@@ -384,10 +564,13 @@ Loading H13541_MB_VR_MLLW_1of1.bag ...
 
 **Holes or missing areas in the model**
 
-The edge-length filter is trimming too aggressively. Try increasing the
-Nominal Grid Spacing field, or leave it blank to let BathyModel auto-estimate.
-If the survey is a track-line file, the auto-detection should handle this, but
-a very irregular track pattern may need manual tuning.
+The edge-length filter is trimming too aggressively. Try setting the Nominal
+Grid Spacing to the coarser survey's point spacing, or leave it blank to
+auto-estimate. For mixed-resolution merges (e.g. a 15 ft survey merged with a
+3 ft survey), blank spacing is usually best — BathyModel detects the bimodal
+distribution automatically. If holes persist, check that the Nominal Grid
+Spacing field wasn't left at a foot-based value (e.g. 15) after loading a
+metric BAG or GeoTIFF, which auto-clears the field.
 
 **Large triangular fins extending beyond the survey boundary**
 
@@ -407,11 +590,18 @@ The label placement algorithm finds the widest horizontal band inside the
 survey footprint. On very irregular shapes the best available band may be
 narrow. Try a shorter label string or reduce Font Size.
 
+**Scale bar is misplaced or missing**
+
+The scale bar is placed at the opposite end of the base from the label text.
+If the survey footprint is very narrow or irregular at both ends, the bar may
+not fit and will be silently omitted.
+
 **Application appears to hang at "Triangulating..."**
 
 This is normal for large files. A survey with 100,000+ points will take
-several minutes at this step. The application is alive — check CPU usage to
-confirm. The GUI remains responsive throughout.
+several minutes at this step. VR BAG files at native resolution can have
+millions of points — use Max Resolution to reduce the load if needed. The GUI
+remains responsive throughout.
 
 **Open Output File does nothing after a batch run**
 
@@ -430,16 +620,56 @@ Attachments).
 The metadata XML in the BAG file uses an unusual structure. Please report the
 survey number so the parser can be updated.
 
+**BAG: VR field names don't match spec**
+
+```
+⚠  VR field names don't match spec — missing: {'dimensions_x', ...}
+   Present fields: {...}
+   Falling back to supergrid reader
+```
+
+The VR metadata compound dataset uses non-standard field names. BathyModel
+falls back to the coarse supergrid automatically. Please report the survey
+number and the "Present fields" line so native VR support can be extended to
+that file's naming convention.
+
 **BAG: h5py ImportError**
 
 Run `pip install h5py` then rebuild the exe with PyInstaller.
+
+**GeoTIFF: rasterio not installed**
+
+```
+  rasterio not installed — using PIL fallback reader
+```
+
+This is informational, not an error. Standard projected GeoTIFFs load via the
+built-in PIL reader. Install rasterio (`pip install rasterio`) for full CRS
+support including geographic (lat/lon) files and rotated grids.
+
+**GeoTIFF: "missing geotransform tags"**
+
+The TIFF file lacks standard geotransform metadata (tags 33550/33922). This
+can happen with non-geographic TIFFs or exports from some tools. Install
+rasterio for broader format compatibility.
+
+**Scale bar shows wrong units (ft instead of m)**
+
+BathyModel auto-detects coordinate units from the XY range. If a metric survey
+uses a state-plane-style coordinate system with large easting values (> 1.1M),
+it may be tagged as feet. The model geometry is unaffected — only the scale
+bar label and scale readout are wrong. Check the log for the detected unit:
+```
+  Detected metric coordinates (UTM/projected metres)
+  Detected survey-feet coordinates
+```
 
 **Coordinate compatibility warning on merge**
 
 The selected files may be from different areas or in different coordinate
 systems. Verify that all files cover the same geographic region. NOAA `.txt`,
-`.pdf`, and `.bag` files are projected to metres before the compatibility
-check, so they can be safely merged with other metre-based files.
+`.pdf`, `.bag`, and `.tif` files are projected to metres before the
+compatibility check, so they can be safely merged with other metric files.
 
 ---
 
@@ -463,8 +693,11 @@ names in `STL Files\` automatically.
 **Dependencies:**
 
 ```
-pip install numpy scipy pillow pypdf h5py
+pip install numpy scipy pillow pypdf h5py rasterio
 ```
+
+rasterio is optional. GeoTIFF files load via the built-in PIL fallback without
+it; rasterio adds full CRS support and is recommended for production builds.
 
 **PyInstaller (single-file Windows exe):**
 
@@ -513,6 +746,9 @@ BSD 3-Clause License — https://pypdf.readthedocs.io
 
 **h5py** — Andrew Collette et al.
 BSD 3-Clause License — https://www.h5py.org
+
+**rasterio** — Sean Gillies et al.
+BSD 3-Clause License — https://rasterio.readthedocs.io
 
 **DejaVu Fonts** — Bitstream Vera Fonts / Arev Fonts
 DejaVu Fonts License — https://dejavu-fonts.github.io
