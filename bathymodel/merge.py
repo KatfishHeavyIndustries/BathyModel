@@ -193,6 +193,7 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
                      x=np.concatenate([s.x for s in kept]),
                      y=np.concatenate([s.y for s in kept]),
                      z=np.concatenate([s.z for s in kept]),
-                     spacing=max(survey_spacing(s.x, s.y) for s in thinned))
-    log(f"  Combined: {len(merged):,} points\n")
+                     spacing=max(map(survey_spacing, surveys, thinned)))
+    log(f"  Combined: {len(merged):,} points")
+    log(f"  Coarsest survey spacing: {merged.spacing:.1f} {merged.coord_unit}\n")
     return merged

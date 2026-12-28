@@ -202,6 +202,9 @@ def layout_markings(label, pts, outline, coord_unit, settings, log=print):
         wanted     = place_label(pix, w_cells, h_cells, cols_by_row, n_rows)
         text_cells = wanted & {(c, r) for r, cols in cols_by_row.items() for c in cols}
         log(f"  Placed {len(text_cells)}/{len(wanted)} pixels inside footprint")
+        if len(text_cells) < 0.9 * len(wanted):
+            log("  ⚠  Part of the label does not fit on the base and will be missing — "
+                "try a shorter label or a smaller font, or leave it blank")
 
     scale_cells = set()
     if settings.scale_bar:

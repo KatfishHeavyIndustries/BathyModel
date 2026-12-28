@@ -9,6 +9,8 @@ from scipy.spatial import Delaunay, KDTree, QhullError
 
 from .config import EDGE_FACTOR, MAX_DIM_MM, InputError
 
+_MAX_EDGE_RATIO = 2.5   # median triangle edge / nearest neighbour; 2.4 for random points
+
 
 @dataclass
 class ModelPoints:
@@ -81,52 +83,71 @@ def _edge_lengths(xy, simplices):
     return np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2)
 
 
-def _spacing_from_edges(edges):
+def _typical_edge(xy, edges):
     """
-    Typical spacing between points, given every triangle edge length.
-    Returns (spacing, along_track). along_track is None unless the points lie on
-    track lines, when spacing is the distance between lines.
+    Typical distance between neighbouring points, given every triangle edge.
+    Narrow, winding surveys have more edges across the land than along the
+    water, so the answer is held to what the nearest neighbours allow.
     """
-    med   = float(np.median(edges))
-    long_ = edges > 2 * med
-    if long_.mean() > 0.1:
-        return float(np.median(edges[long_])), float(np.median(edges[~long_]))
-    return med, None
+    return min(float(np.median(edges)), _MAX_EDGE_RATIO * estimate_spacing(xy))
 
 
-def survey_spacing(x, y):
-    """Typical spacing between a survey's points, or between its track lines."""
-    xy = np.column_stack([x - x.min(), y - y.min()])
+def line_spacing(x, y, sample=2000):
+    """
+    Distance between track lines, or None if the points are not on lines.
+
+    On a line, the points around any point are in a straight row. In a grid or
+    swath they spread in all directions, however narrow the survey is. Use the
+    original points: thinning can turn a narrow channel into a single row.
+    """
+    xy   = np.column_stack([x - x.min(), y - y.min()])
+    near = estimate_spacing(xy)
+    if len(xy) < 10 or near == 0:
+        return None
+    centres = xy[::max(1, len(xy) // sample)]
+    d, i    = KDTree(xy).query(centres, k=9)
+    close   = (d <= 2.5 * near)[:, :, None]
+    offset  = (xy[i] - centres[:, None]) * close
+    spread  = np.linalg.eigvalsh(offset.transpose(0, 2, 1) @ offset)
+    enough  = close[:, :, 0].sum(axis=1) >= 3   # the point itself and two others
+    in_row  = spread[:, 0] < 0.05 * spread[:, 1]
+    if not enough.any() or in_row[enough].mean() < 0.5:
+        return None
+    try:
+        edges = _edge_lengths(xy, Delaunay(xy).simplices)
+    except QhullError:   # a single straight line
+        return None
+    across = edges[edges > 3 * near]
+    return float(np.median(across)) if len(across) else None
+
+
+def survey_spacing(original, thinned):
+    """Spacing the edge filter needs for one survey, in survey units."""
+    lines = line_spacing(original.x, original.y)
+    if lines is not None:
+        return lines
+    xy = np.column_stack([thinned.x - thinned.x.min(), thinned.y - thinned.y.min()])
     if len(xy) < 3:
         return 0.0
     try:
-        simplices = Delaunay(xy).simplices
+        return _typical_edge(xy, _edge_lengths(xy, Delaunay(xy).simplices))
     except QhullError:   # all points on one line
         return estimate_spacing(xy)
-    return _spacing_from_edges(_edge_lengths(xy, simplices).ravel())[0]
 
 
 def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, log=print):
     """
     Delaunay mesh with over-long triangles removed. Returns (N,3) vertex indices.
 
-    spacing : point spacing in survey units, if known. A merge must give it:
-              the combined triangles cannot tell a coarse survey from the gaps
-              between surveys. Estimated from the triangles otherwise.
+    spacing : point spacing in survey units. Needed for merges and track lines,
+              where the triangles cannot tell a coarse survey from a gap.
+              Estimated from the triangles otherwise.
     """
     xy = np.column_stack([pts.xn, pts.yn])
     log(f"Triangulating {len(xy):,} points ...")
-    s     = Delaunay(xy).simplices
-    edges = _edge_lengths(xy, s)
-
-    if spacing is not None:
-        nom_mm = spacing * pts.scale
-        log(f"  Coarsest survey spacing: {nom_mm:.2f}mm")
-    else:
-        nom_mm, along_track = _spacing_from_edges(edges.ravel())
-        if along_track is not None:
-            log(f"  Track-line survey detected — using cross-track spacing: {nom_mm:.2f}mm")
-            log(f"  (along-track: {along_track:.2f}mm, cross-track: {nom_mm:.2f}mm)")
+    s      = Delaunay(xy).simplices
+    edges  = _edge_lengths(xy, s)
+    nom_mm = _typical_edge(xy, edges) if spacing is None else spacing * pts.scale
     if nom_ft is not None:
         nom_mm = max(nom_mm, nom_ft * pts.scale)
     max_edge = edge_factor * nom_mm

@@ -12,10 +12,34 @@ print.**
 | Merging `.xyz` files with lat/lon files is refused unless another file names a projected system | Not planned yet |
 | Vertical datums are not checked when merging. A real NOAA BAG and GeoTIFF of the same water differ by 0.5 m, so the higher one hides the other | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
+| Channels only a few mm wide on the model print too shallow, because the shallowest point in each 1 mm square is kept | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## Slough survey: false seabed over land (2026-12-28)
+
+Tested with `Apr19_bathy_MLLW.xyz`: 2,033,399 points on a 1 m grid along a main
+channel and two narrow winding ones, 6.9 km across.
+
+**Fixed**
+- The land between the channels was filled in with false seabed. The gaps were
+  mistaken for track-line spacing. This was in v1.2 too. Track lines are now
+  recognised from how each point's neighbours are arranged.
+- A label that does not fit now gives a warning instead of printing in part.
+
+**Ran**
+- Test suite: 142 of 142 passed on Python 3.12 and 3.13. The new channel test
+  fails on the previous version.
+- This file: watertight, about 7 seconds, 1.4 GB of memory. The model covers
+  2.12 million m2; the survey covers 2.03 million. Worked in 4 tiles, in the
+  window and in the packaged Linux app.
+- The channel line survey still joins up, and pier, harbour and H13541 outlines
+  are unchanged.
+
+**Known:** at 34.5 m per mm the two narrow channels lose their depth: typically
+2 m too shallow. The main channel is typically within 0.2 m.
 
 ## NOAA survey H13541 test (2026-12-28)
 
@@ -39,7 +63,7 @@ patch to the main survey. 2.5 removes it with no holes; 2.25 and below open hole
 **Changed:** nothing in the code.
 
 **Ran:** `SF_05_ICR_20251125_CS.xyz`, 3,390 points 15 ft apart on 59 lines about
-180 ft apart.
+200 ft apart.
 - Alone, in 5 tiles, merged with Pier 27, in the window and in the packaged Linux
   app: all worked. Every model mesh checked was watertight.
 - 98% of points are between 0.3 ft deeper and 0.9 ft shallower than surveyed.

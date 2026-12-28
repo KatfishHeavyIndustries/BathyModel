@@ -13,7 +13,7 @@ from .interpret import interpret
 from .merge import merge_surveys
 from .readers import load_survey
 from .solid import build_solid, recess_cells, solid_triangles, surface_outline
-from .surface import scale_to_model, thin_points, triangulate
+from .surface import line_spacing, scale_to_model, thin_points, triangulate
 from .survey import project_lonlat
 from .tiling import split_into_tiles
 
@@ -58,7 +58,12 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
         log("  Pre-thinned merge — skipping auto-thinning")
     else:
         pts = thin_points(pts, settings.cell_mm, log=log)
-    good = triangulate(pts, settings.nom_ft, survey.spacing, settings.edge_factor, log=log)
+    spacing = survey.spacing
+    if not is_merge:
+        spacing = line_spacing(survey.x, survey.y)
+        if spacing is not None:
+            log(f"  Track-line survey detected — lines about {spacing:.0f} {survey.coord_unit} apart")
+    good = triangulate(pts, settings.nom_ft, spacing, settings.edge_factor, log=log)
 
     # ── Solid ─────────────────────────────────────────────────────────────────
     log("Building solid ...")

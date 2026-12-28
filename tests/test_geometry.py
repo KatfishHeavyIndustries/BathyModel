@@ -7,7 +7,7 @@ from bathymodel.config import Settings
 from bathymodel.export import open_edge_count
 from bathymodel.markings import interior_cells
 from bathymodel.solid import build_solid, recess_cells, solid_triangles, surface_outline
-from bathymodel.surface import (ModelPoints, estimate_spacing, highest_per_cell,
+from bathymodel.surface import (ModelPoints, estimate_spacing, highest_per_cell, line_spacing,
                                 thin_points, triangulate)
 
 
@@ -148,3 +148,56 @@ def test_sliver_with_unreliable_direction_does_not_break_the_surface():
     solid = build_solid(ModelPoints(x, y, np.full(4, 5.), 1.), np.array([[0, 1, 2], [1, 0, 3]]))
     assert solid.status().name == 'NoError'
     assert open_edge_count(solid_triangles(solid)) == 0
+
+
+# ── Track lines and narrow channels ───────────────────────────────────────────
+
+def surveyed_area(x, y, edge_factor=3.0):
+    """Area the pipeline covers for these points, in survey units."""
+    import bathymodel.pipeline as pipeline
+    from bathymodel.survey import Survey
+    seen, original = {}, pipeline.triangulate
+
+    def spy(pts, *args, **kwargs):
+        seen['pts'], seen['good'] = pts, original(pts, *args, **kwargs)
+        raise StopIteration
+    pipeline.triangulate = spy
+    try:
+        pipeline._convert(Survey(x, y, -5 - np.sin(x / 50), 'm'), '', 'unused.stl',
+                          Settings(edge_factor=edge_factor), quiet)
+    except StopIteration:
+        pass
+    finally:
+        pipeline.triangulate = original
+    p, g = seen['pts'], seen['good']
+    a, b, c = (np.column_stack([p.xn, p.yn])[g[:, k]] / p.scale for k in range(3))
+    return np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]).sum() / 2
+
+
+def test_land_between_narrow_winding_channels_stays_open():
+    """
+    Like the real slough survey: a 2 m grid along two winding channels 60 m wide.
+    Most triangles span the land, which must not pass for track-line spacing.
+    """
+    gx, gy = (v.ravel().astype(float) for v in np.meshgrid(np.arange(0, 6000, 2), np.arange(-600, 1900, 2)))
+    bend = 400 * np.sin(gx / 500)
+    wet  = (abs(gy - bend) < 30) | (abs(gy - bend - 1200) < 30)
+    x, y = gx[wet], gy[wet]
+    assert surveyed_area(x, y) < 1.5 * len(x) * 2 * 2
+
+
+def test_track_lines_are_joined_into_a_surface():
+    x, y = (v.ravel().astype(float) for v in np.meshgrid(np.arange(20) * 180, np.arange(60) * 15))
+    turn = np.radians(25)
+    x, y = x * np.cos(turn) - y * np.sin(turn), x * np.sin(turn) + y * np.cos(turn)
+    assert line_spacing(x, y) == pytest.approx(180, rel=.05)
+    assert surveyed_area(x, y) == pytest.approx(19 * 180 * 59 * 15, rel=.02)
+
+
+@pytest.mark.parametrize('kind', ['grid', 'random', 'narrow'])
+def test_grids_and_scatter_are_not_taken_for_track_lines(kind):
+    rng = np.random.default_rng(0)
+    x, y = {'grid':   lambda: [v.ravel() * 1. for v in np.meshgrid(np.arange(60), np.arange(60))],
+            'random': lambda: rng.random((2, 3000)) * 100,
+            'narrow': lambda: [v.ravel() * 1. for v in np.meshgrid(np.arange(900), np.arange(5))]}[kind]()
+    assert line_spacing(x, y) is None

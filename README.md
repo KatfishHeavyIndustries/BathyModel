@@ -409,7 +409,7 @@ filter then uses the coarsest, so no survey loses its triangles and piers and
 gaps stay open:
 
 ```
-  Coarsest survey spacing: 1.15mm
+  Coarsest survey spacing: 15.0 ft
 ```
 
 If you see unexpected holes in a merged model, increase Edge Filter.
@@ -591,13 +591,12 @@ Edge Filter:
 `watertight` means it should slice without repair. Tiled output is checked
 tile by tile.
 
-**Track-line survey detected** — shown when the point spacing analysis finds
-a bimodal edge-length distribution, indicating a multibeam track-line survey.
-BathyModel uses the cross-track spacing for the edge filter in this case:
+**Track-line survey detected** — shown when the points lie in separate rows, such
+as cross-sections, instead of a grid. The edge filter then uses the distance
+between the lines so the surface joins up:
 
 ```
-  Track-line survey detected — using cross-track spacing: 4.21mm
-  (along-track: 0.38mm, cross-track: 4.21mm)
+  Track-line survey detected — lines about 200 ft apart
 ```
 
 **Coarsest survey spacing** — shown for merged files. The edge filter is based on
