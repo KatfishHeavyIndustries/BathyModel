@@ -7,7 +7,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from .export import write_stl
+from .export import mesh_check, write_stl
 
 
 def _hemisphere_tris(cx, cy, cz, radius, n=8, direction=None, pointing_up=True):
@@ -189,6 +189,7 @@ def tile_model(all_tris, out_file, xn_max, yn_max,
     n_rows = max(1, int(np.ceil(yn_max / tile_mm)))
 
     if n_cols == 1 and n_rows == 1:
+        log("  " + mesh_check(all_tris))
         write_stl(all_tris.astype(np.float32), out_file)
         return [out_file]
 
@@ -252,6 +253,7 @@ def tile_model(all_tris, out_file, xn_max, yn_max,
             write_stl(tile_mesh.astype(np.float32), tile_path)
             log(f"    Tile [{row_idx+1},{col_idx+1}]: {len(tile_mesh):,} triangles → "
                 f"{os.path.basename(tile_path)}")
+            log("      " + mesh_check(tile_mesh.astype(np.float32)))
             out_paths.append(tile_path)
 
     return out_paths

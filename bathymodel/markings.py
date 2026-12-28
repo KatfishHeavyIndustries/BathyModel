@@ -1,6 +1,8 @@
 # BathyModel — © Katfish Heavy Industries
 # Licensed under the GNU GPL version 3; see LICENSE.
-"""Label text and scale bar, as cells recessed into the base."""
+"""Label text and scale bar, laid out as grid cells on the base."""
+
+from collections import defaultdict
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -153,3 +155,62 @@ def build_scale_bar_cells(bar_mm, cell_mm, interior_cols_by_row, n_rows,
     # Clip to footprint
     cells = cells & interior_set
     return cells
+
+
+def _inside_outline(px, py, segments):
+    inside = np.zeros(len(px), dtype=bool)
+    for xi, yi, xj, yj in segments:
+        cross_y  = (yi > py) != (yj > py)
+        x_inters = (xj - xi) * (py - yi) / (yj - yi + 1e-15) + xi
+        inside  ^= cross_y & (px < x_inters)
+    return inside
+
+
+def interior_cells(pts, outline, cell_mm):
+    """
+    Grid cells whose centre lies inside the outline.
+    outline : (M,2) point indices of the open edges, in any order.
+    Returns (cols_by_row, n_rows).
+    """
+    xn, yn = pts.xn, pts.yn
+    i, j   = outline.T
+    n_cols = int(np.ceil(xn.max() / cell_mm)) + 1
+    n_rows = int(np.ceil(yn.max() / cell_mm)) + 1
+    col, row = (g.ravel() for g in np.meshgrid(np.arange(n_cols), np.arange(n_rows)))
+    inside = _inside_outline((col + .5) * cell_mm, (row + .5) * cell_mm,
+                             np.column_stack([xn[i], yn[i], xn[j], yn[j]]))
+    cols_by_row = defaultdict(list)
+    for c, r in zip(col[inside].tolist(), row[inside].tolist()):
+        cols_by_row[r].append(c)
+    return cols_by_row, n_rows
+
+
+def layout_markings(label, pts, outline, coord_unit, settings, log=print):
+    """Cells to recess for the label and scale bar, all inside the outline."""
+    if not label.strip():
+        log("  No label")
+        if not settings.scale_bar:
+            return set()
+    cell, font = settings.cell_mm, settings.font_pt
+    cols_by_row, n_rows = interior_cells(pts, outline, cell)
+
+    text_cells = set()
+    if label.strip():
+        pix, w_cells, h_cells = render_text_bitmap(label, font, cell)
+        log(f"  Label '{label}' — {w_cells}×{h_cells} cells at {font}pt")
+        wanted     = place_label(pix, w_cells, h_cells, cols_by_row, n_rows)
+        text_cells = wanted & {(c, r) for r, cols in cols_by_row.items() for c in cols}
+        log(f"  Placed {len(text_cells)}/{len(wanted)} pixels inside footprint")
+
+    scale_cells = set()
+    if settings.scale_bar:
+        bar_mm, bar_label = round_scale_distance(1.0 / pts.scale, pts.xn.max() * 0.25,
+                                                 coord_unit)
+        if bar_mm is not None:
+            scale_cells = build_scale_bar_cells(bar_mm, cell, cols_by_row, n_rows,
+                                                text_cells, bar_label, font)
+        if scale_cells:
+            log(f"  Scale bar: {bar_label}  ({bar_mm:.1f} mm)")
+        else:
+            log("  Scale bar: could not fit — skipped")
+    return text_cells | scale_cells

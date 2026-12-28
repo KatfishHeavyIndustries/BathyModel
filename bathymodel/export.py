@@ -32,3 +32,26 @@ def write_stl(tri_array, path):
         f.write(hdr)
         f.write(struct.pack('<I', n_tris))
         f.write(record.tobytes())
+
+
+def open_edge_count(tri_array):
+    """
+    Number of edges where the surface is not closed; 0 means watertight.
+    Matches exact coordinates, as a slicer does, and also counts faces that
+    are wound against their neighbours.
+    """
+    _, ids = np.unique(tri_array.reshape(-1, 3), axis=0, return_inverse=True)
+    f = ids.reshape(-1, 3)
+    a, b = f.ravel(), np.roll(f, -1, axis=1).ravel()
+    key  = np.minimum(a, b).astype(np.int64) * (int(f.max()) + 1) + np.maximum(a, b)
+    _, edge = np.unique(key, return_inverse=True)
+    balance = np.bincount(edge.ravel(), weights=np.sign(b - a))
+    return int(np.count_nonzero(balance))
+
+
+def mesh_check(tri_array):
+    """One-line watertightness report for the log."""
+    n_open = open_edge_count(tri_array)
+    if n_open == 0:
+        return "Mesh check: watertight"
+    return f"⚠  Mesh check: {n_open:,} open edges — repair in your slicer before printing"

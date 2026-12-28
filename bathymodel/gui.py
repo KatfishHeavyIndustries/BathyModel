@@ -9,7 +9,7 @@ import os
 import re
 import threading
 
-from .config import Settings
+from .config import EDGE_FACTOR, Settings
 from .paths import get_base_dir, get_data_dir
 from .pipeline import run, run_merged
 
@@ -190,6 +190,15 @@ def launch_gui():
                       justify="center").grid(row=2, column=1, sticky="w", **pad)
             ttk.Label(fr3, text="(blank = full res; recommend 4–8 for large BAGs)",
                       anchor="w").grid(row=2, column=2, columnspan=2, sticky="w", **pad)
+
+            ttk.Label(fr3, text="Edge Filter:", width=LABEL_W, anchor="w").grid(
+                row=3, column=0, sticky="w", **pad)
+            var = tk.StringVar(value=str(EDGE_FACTOR))
+            ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
+                row=3, column=1, sticky="w", **pad)
+            ttk.Label(fr3, text="(2.0–3.0; lower = tighter outline, but may leave holes)",
+                      anchor="w").grid(row=3, column=2, columnspan=2, sticky="w", **pad)
+            self.param_vars["edge_factor"] = var
 
             # ── Label ─────────────────────────────────────────────────────────
             fr2 = ttk.LabelFrame(self, text="Label")
@@ -389,7 +398,7 @@ def launch_gui():
             if name not in self._presets:
                 return
             p = self._presets[name]
-            for key in ("z_exag", "base_mm", "recess_mm", "font_pt"):
+            for key in ("z_exag", "base_mm", "recess_mm", "font_pt", "edge_factor"):
                 if key in p and key in self.param_vars:
                     self.param_vars[key].set(str(p[key]))
             if "spacing" in p:
@@ -407,6 +416,7 @@ def launch_gui():
                 "base_mm":  self.param_vars["base_mm"].get(),
                 "recess_mm":self.param_vars["recess_mm"].get(),
                 "font_pt":  self.param_vars["font_pt"].get(),
+                "edge_factor": self.param_vars["edge_factor"].get(),
                 "spacing":  self.spacing_var.get(),
             }
             _save_presets(self._presets)
@@ -465,6 +475,7 @@ def launch_gui():
                 z_exag           = float(self.param_vars["z_exag"].get()),
                 recess_mm        = float(self.param_vars["recess_mm"].get()),
                 font_pt          = int(self.param_vars["font_pt"].get()),
+                edge_factor      = float(self.param_vars["edge_factor"].get()),
                 scale_bar        = bool(self._scale_bar_var.get()),
                 min_resolution_m = float(maxres) if maxres else None,
                 tile_mm          = (float(self._tile_size_var.get()) if self._tile_size_var.get().strip() else 190.0)

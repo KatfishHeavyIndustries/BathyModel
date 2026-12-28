@@ -46,7 +46,8 @@ def read_stl(path):
 def summarise(path):
     v = read_stl(path)
     area = np.linalg.norm(np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]), axis=1).sum() / 2
-    return {'triangles': len(v), 'area': round(area, 1),
+    volume = np.einsum('ij,ij->i', v[:, 0], np.cross(v[:, 1], v[:, 2])).sum() / 6
+    return {'triangles': len(v), 'area': round(area, 1), 'volume': round(volume, 1),
             'min': v.min((0, 1)).round(2).tolist(), 'max': v.max((0, 1)).round(2).tolist()}
 
 
@@ -80,5 +81,6 @@ def test_output_matches_baseline(name, tmp_path):
         g = got[tile]
         assert g['triangles'] == w['triangles']
         assert g['area'] == pytest.approx(w['area'], rel=1e-4)
+        assert g['volume'] == pytest.approx(w['volume'], rel=1e-4)
         assert g['min'] == pytest.approx(w['min'], abs=0.02)
         assert g['max'] == pytest.approx(w['max'], abs=0.02)

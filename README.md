@@ -32,9 +32,9 @@ Not intended for portfolio or city-scale datasets.
 ## Overview
 
 BathyModel reads XYZ point-cloud sounding data, triangulates the seafloor
-surface using a Delaunay mesh, extrudes a solid base, optionally recesses a
-text label into the underside, and writes a binary STL ready for slicing and
-printing.
+surface using a Delaunay mesh, extrudes it into a watertight solid, optionally
+recesses a text label into the underside, and writes a binary STL ready for
+slicing and printing.
 
 **What it produces:**
 
@@ -91,7 +91,7 @@ No Python installation required.
 **Requirements:** Python 3.9+
 
 ```
-pip install numpy scipy pillow pypdf h5py rasterio
+pip install numpy scipy pillow manifold3d pypdf h5py rasterio
 ```
 
 rasterio is optional — GeoTIFF files will load via the built-in PIL fallback
@@ -289,12 +289,13 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 | Preset | — | Load or save a named parameter set. See below. |
 | Z-Height Exaggeration | 3.0 | Vertical scale multiplier. Increase for very flat surveys. |
 | Base Padding Thickness (mm) | 5.0 | Thickness of the flat base below the deepest point. |
+| Edge Filter | 3.0 | Longest triangle edge allowed, as a multiple of point spacing. See [Edge filter](#edge-filter). |
 | Max Resolution (m) | blank | Cap point density for large BAG/GeoTIFF files. Blank = full resolution. Recommend 4–8 for very large VR BAGs. |
 
 **Presets** — the Preset row lets you save the current parameter values under
 a name and reload them in future sessions. Save prompts for a name; Delete
-confirms before removing. Preset values cover Z-exag, base thickness, recess
-depth, font size, and spacing — not label text, which is survey-specific.
+confirms before removing. Preset values cover Z-exag, base thickness, edge
+filter, recess depth, font size, and spacing — not label text, which is survey-specific.
 
 ### Label section
 
@@ -302,7 +303,7 @@ depth, font size, and spacing — not label text, which is survey-specific.
 |---|---|---|
 | Label Text | (from filename) | Text recessed into the bottom face. Leave blank for a flat base. |
 | Font Size (pt) | 14 | Rendered using DejaVu Sans Bold. |
-| Text Recess Depth (mm) | 1.5 | Depth of the recessed label into the base. |
+| Text Recess Depth (mm) | 1.5 | Depth of the recessed label into the base. Must be less than the base thickness. |
 | Emboss scale bar on base | ✓ on | Adds a physical scale bar with distance label to the opposite end of the base from the label text. |
 
 ### Tiling section
@@ -338,16 +339,22 @@ size. As a guide:
 - Active scour zones (e.g. under ferry ramps): 2×–3×
 - Structural surveys with large relief: 1×–2×
 
-### Edge factor
+### Edge filter
 
-Hardcoded at 3.0× nominal spacing. Controls the triangle edge-length filter
-that removes long boundary triangles at the survey perimeter. If the model has
-large flat fins or skirts extending beyond the survey area, reduce `EDGE_FACTOR`
-in `bathymodel\config.py` to 2.0.
+Triangles with an edge longer than this multiple of the point spacing are
+removed. This stops the model bridging gaps such as piers and slips.
+
+- **3.0** (default): keeps the outline intact on most surveys
+- **2.0–2.5**: tighter outline; try this if the model has flat fins or skirts
+- **Below 2.0**: likely to punch holes in anything but a perfect grid
+- **Above 4.0**: gaps start to be bridged
+
+If the log warns that the model has several separate pieces, the filter may be
+too low for the survey.
 
 ### Auto-thinning
 
-If the survey point spacing is finer than the 1mm bottom-face cell grid,
+If the survey point spacing is finer than the 1mm model grid,
 BathyModel automatically thins the point cloud using a shoal-bias grid filter
 (keeping the shallowest point per cell). This is logged when it occurs:
 
@@ -496,14 +503,12 @@ Loading CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.xyz ...
   Z range   : 5.0 – 8.7 mm  (×3.0 exaggeration)
 Triangulating 2,879 points ...
   7,241 → 6,903 triangles after filter
-  Finding boundary ...
-  Boundary loops: 2
-Building bottom face ...
+Building solid ...
   Label 'Pier 35 · SF Bay' — 128×14 cells at 14pt
-  Placed 1,247/1,251 pixels inside footprint
+  Placed 1251/1251 pixels inside footprint
   Scale bar: 1000 ft  (21.2 mm)
-  6,280 bottom cells
 Writing STL Files\CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.stl ...
+  Mesh check: watertight
 
 ✓  CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.stl  (28,902 triangles)
 ```
@@ -515,9 +520,17 @@ metric and NOAA-projected data.
 **Scale bar** — the chosen distance and bar width in mm are logged. The bar
 appears on the opposite end of the base from the label text.
 
-**Boundary loops** — the number of closed boundary edges found. A single
-convex survey typically has 1 loop. Pier surveys with structural gaps (e.g.
-a pier cutting through the survey) may have 2 or more.
+**Separate pieces** — shown when the edge filter leaves the model in more than
+one part. This is normal for surveys with islands of data; otherwise increase
+Edge Filter:
+
+```
+  ⚠  Model has 5 separate pieces — if that is unexpected, increase Edge Filter
+```
+
+**Mesh check** — every edge of the file is checked before it is written.
+`watertight` means it should slice without repair. Tiled output is checked
+tile by tile and currently still needs your slicer's repair.
 
 **Track-line survey detected** — shown when the point spacing analysis finds
 a bimodal edge-length distribution, indicating a multibeam track-line survey.
@@ -574,8 +587,8 @@ metric BAG or GeoTIFF, which auto-clears the field.
 
 **Large triangular fins extending beyond the survey boundary**
 
-The edge filter is too permissive. Reduce Nominal Grid Spacing, or if running
-from source, reduce `EDGE_FACTOR` in `bathymodel\config.py` from 3.0 to 2.0.
+The edge filter is too permissive. Reduce Nominal Grid Spacing, or lower
+Edge Filter from 3.0 to about 2.0.
 
 **Very flat model with no visible relief**
 
@@ -693,7 +706,7 @@ names in `STL Files\` automatically.
 **Dependencies:**
 
 ```
-pip install numpy scipy pillow pypdf h5py rasterio
+pip install numpy scipy pillow manifold3d pypdf h5py rasterio
 ```
 
 rasterio is optional. GeoTIFF files load via the built-in PIL fallback without
@@ -756,6 +769,9 @@ BathyModel is built on the following open-source libraries:
 
 **NumPy** — Harris et al., *Nature* 585, 357–362 (2020)
 BSD 3-Clause License — https://numpy.org
+
+**Manifold** — Emmett Lalish et al.
+Apache License 2.0 — https://github.com/elalish/manifold
 
 **SciPy** — Virtanen et al., *Nature Methods* 17, 261–272 (2020)
 BSD 3-Clause License — https://scipy.org

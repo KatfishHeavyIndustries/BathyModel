@@ -8,6 +8,7 @@ import numpy as np
 
 from .config import CELL_MM, MAX_DIM_MM
 from .readers import load_survey
+from .surface import highest_per_cell
 from .survey import Survey
 
 
@@ -60,15 +61,8 @@ def _thin_to_own_scale(s):
     x, y, z = s.x, s.y, s.z
     own_span  = max(x.max() - x.min(), y.max() - y.min())
     own_scale = MAX_DIM_MM / own_span if own_span > 0 else 1.0
-    xs_mm = (x - x.min()) * own_scale
-    ys_mm = (y - y.min()) * own_scale
-    zn_t  = (z - z.min()) * own_scale
-    gx_t  = np.floor(xs_mm / CELL_MM).astype(np.int64)
-    gy_t  = np.floor(ys_mm / CELL_MM).astype(np.int64)
-    key_t = gx_t * 10_000_000 + gy_t
-    ord_t = np.argsort(key_t * 1_000_000 - zn_t)
-    _, fi = np.unique(key_t[ord_t], return_index=True)
-    keep  = ord_t[fi]
+    keep = highest_per_cell((x - x.min()) * own_scale, (y - y.min()) * own_scale,
+                            z, CELL_MM)
     return Survey(x[keep], y[keep], z[keep], s.coord_unit)
 
 

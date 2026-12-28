@@ -12,7 +12,7 @@ MAX_DIM_MM  = 200.0  # maximum XY footprint dimension (mm)
 Z_EXAG      = 3.0    # vertical exaggeration
 EDGE_FACTOR = 3.0    # edge-length filter multiplier × nominal spacing
 RECESS_MM   = 1.5    # label recess depth into the base (mm)
-CELL_MM     = 1.0    # bottom-face grid cell size (mm)
+CELL_MM     = 1.0    # label pixel and thinning cell size (mm)
 FONT_PT     = 14     # label font size (pt) — DejaVu Sans Bold
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -30,4 +30,16 @@ class Settings:
     tile_mm:              Optional[float] = None   # None = no tiling
     tile_pins:            bool  = True
     tile_pin_diameter_mm: float = 3.0
+    edge_factor:          float = EDGE_FACTOR
     cell_mm:              float = CELL_MM
+
+    def validate(self):
+        """Raise ValueError for settings that cannot make a printable model."""
+        if self.base_mm <= 0:
+            raise ValueError("Base thickness must be greater than 0 mm.")
+        if not 0 <= self.recess_mm < self.base_mm:
+            raise ValueError(
+                f"Text recess depth ({self.recess_mm} mm) must be less than the "
+                f"base thickness ({self.base_mm} mm), or it would cut through the model.")
+        if self.edge_factor <= 0:
+            raise ValueError("Edge filter must be greater than 0.")

@@ -41,35 +41,46 @@ def scale_to_model(survey, base_mm, z_exag, log=print):
     return ModelPoints(xn, yn, zn, scale)
 
 
+def estimate_spacing(xy, sample=5000):
+    """
+    Median distance from a point to its nearest neighbour.
+    Samples evenly across the whole survey so file order does not matter.
+    """
+    step = max(1, len(xy) // sample)
+    d, _ = KDTree(xy).query(xy[::step], k=2)
+    return float(np.median(d[:, 1]))
+
+
+def highest_per_cell(xn, yn, height, cell):
+    """Indices of the point with the greatest height in each occupied grid cell."""
+    gx = np.floor(xn / cell).astype(np.int64)
+    gy = np.floor(yn / cell).astype(np.int64)
+    order = np.lexsort((-height, gy, gx))
+    gx, gy = gx[order], gy[order]
+    first = np.ones(len(order), dtype=bool)
+    first[1:] = (gx[1:] != gx[:-1]) | (gy[1:] != gy[:-1])
+    return order[first]
+
+
 def thin_points(pts, cell_mm, log=print):
     """Keep the shallowest point per grid cell."""
-    xn, yn, zn = pts.xn, pts.yn, pts.zn
-    xy_tmp   = np.column_stack([xn, yn])
-    tree_tmp = KDTree(xy_tmp[:min(5000, len(xy_tmp))])
-    d_tmp, _ = tree_tmp.query(xy_tmp[:min(5000, len(xy_tmp))], k=2)
-    est_spacing = float(np.median(d_tmp[:, 1]))
-
+    est_spacing = estimate_spacing(np.column_stack([pts.xn, pts.yn]))
     if est_spacing < cell_mm:
         thin_cell = cell_mm
         log(f"  Auto-thinning: spacing {est_spacing:.3f}mm < {cell_mm}mm — "
             f"thinning to {thin_cell:.1f}mm grid (shoal bias)")
     else:
-        thin_cell = max(est_spacing / 4.0, 1e-6)
+        thin_cell = est_spacing / 4.0
 
-    gx  = np.floor(xn / thin_cell).astype(np.int64)
-    gy  = np.floor(yn / thin_cell).astype(np.int64)
-    key = gx * 10_000_000 + gy
-    order      = np.argsort(key * 1_000_000 - zn)
-    key_sorted = key[order]
-    _, first   = np.unique(key_sorted, return_index=True)
-    keep       = order[first]
-    if len(keep) < len(xn):
-        log(f"  {len(xn):,} → {len(keep):,} points after thinning")
-        xn, yn, zn = xn[keep], yn[keep], zn[keep]
-    return ModelPoints(xn, yn, zn, pts.scale)
+    keep = highest_per_cell(pts.xn, pts.yn, pts.zn, thin_cell)
+    if len(keep) == len(pts.xn):
+        return pts
+    log(f"  {len(pts.xn):,} → {len(keep):,} points after thinning")
+    return ModelPoints(pts.xn[keep], pts.yn[keep], pts.zn[keep], pts.scale)
 
 
-def triangulate(pts, nom_ft=None, coord_unit="ft", is_merge=False, log=print):
+def triangulate(pts, nom_ft=None, coord_unit="ft", is_merge=False,
+                edge_factor=EDGE_FACTOR, log=print):
     """Delaunay mesh with over-long triangles removed. Returns (N,3) vertex indices."""
     xn, yn, scale = pts.xn, pts.yn, pts.scale
     xy = np.column_stack([xn, yn])
@@ -112,8 +123,11 @@ def triangulate(pts, nom_ft=None, coord_unit="ft", is_merge=False, log=print):
         log(f"  ⚠  Nominal spacing not set — edge filter using {nom_mm:.2f}mm. "
             f"If merged surveys have different grid spacings, set Nominal Grid "
             f"Spacing to the coarser survey's value to prevent data loss.")
-    max_edge = EDGE_FACTOR * nom_mm
+    max_edge = edge_factor * nom_mm
 
     good = s[np.maximum(np.maximum(e01, e12), e20) <= max_edge]
     log(f"  {len(s):,} → {len(good):,} triangles after filter")
+    if not len(good):
+        raise ValueError("The edge filter removed every triangle. "
+                         "Increase Edge Filter or Nominal Grid Spacing.")
     return good

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import surveys
+from test_baseline import summarise
 from bathymodel.config import Settings
 from bathymodel.pipeline import run, run_merged
 from bathymodel.readers import load_survey
@@ -29,6 +30,7 @@ def test_launcher_command_line(tmp_path):
                        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
     assert p.returncode == 0, p.stderr
     assert out.stat().st_size > 84
+    assert 'Mesh check: watertight' in p.stdout.decode('utf-8')
 
 
 def test_label_is_recessed(tmp_path):
@@ -37,7 +39,8 @@ def test_label_is_recessed(tmp_path):
     log = []
     plain  = run(src, '',  str(tmp_path / 'p.stl'), Settings(scale_bar=False), log=log.append)
     marked = run(src, 'A', str(tmp_path / 'm.stl'), Settings(scale_bar=False), log=log.append)
-    assert marked.triangles > plain.triangles
+    before, after = (summarise(r.paths[0])['volume'] for r in (plain, marked))
+    assert 10 < before - after < 14 * 14 * 1.5
 
 
 def test_xyz_reader_header_extra_column_and_bad_row(tmp_path):
