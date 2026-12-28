@@ -6,7 +6,12 @@ import io
 
 import numpy as np
 
+from ..config import InputError
 from ..survey import Survey
+
+_NO_SOUNDINGS = ("This PDF has no soundings attached, so there is nothing to model.\n"
+                 "NOAA's GeoImage PDF has them (H12345_GeoImage.pdf); "
+                 "the Descriptive Report (H12345_DR.pdf) does not.")
 
 
 def extract_noaa_from_pdf(pdf_path):
@@ -14,7 +19,7 @@ def extract_noaa_from_pdf(pdf_path):
     Extract the NOAA sounding data file from a GeoImage PDF attachment.
     Looks for an embedded file whose name contains 'depth' (case-insensitive)
     and ends with '.txt'.  Falls back to the first .txt attachment found.
-    Returns the extracted content as a bytes object, or raises ValueError
+    Returns the extracted content as a bytes object, or raises InputError
     if no suitable attachment is found.
     """
     try:
@@ -27,7 +32,7 @@ def extract_noaa_from_pdf(pdf_path):
     reader = PdfReader(pdf_path)
     attachments = reader.attachments          # dict: name -> [bytes, ...]
     if not attachments:
-        raise ValueError("No embedded file attachments found in PDF.")
+        raise InputError(_NO_SOUNDINGS)
 
     # Prefer a .txt file with 'depth' in the name
     candidate = None
@@ -40,10 +45,7 @@ def extract_noaa_from_pdf(pdf_path):
                 candidate = (name, contents[0])   # fallback: first .txt
 
     if candidate is None:
-        raise ValueError(
-            "No .txt attachment found in PDF. "
-            "Expected a file like 'H12345_Depths.txt'."
-        )
+        raise InputError(_NO_SOUNDINGS)
     return candidate   # (filename, bytes)
 
 
@@ -78,7 +80,11 @@ def read_pdf(filepath, log=lambda _: None):
     att_name, att_bytes = extract_noaa_from_pdf(filepath)
     log(f"✓  Extracted: {att_name}")
     text = att_bytes.decode('utf-8', errors='replace')
-    return _to_survey(np.loadtxt(io.StringIO(text), delimiter=','), log)
+    try:
+        pts = np.loadtxt(io.StringIO(text), delimiter=',', ndmin=2)
+    except ValueError:   # some other text file, such as a read-me
+        raise InputError(_NO_SOUNDINGS)
+    return _to_survey(pts, log)
 
 
 def read_txt(filepath, log=lambda _: None):

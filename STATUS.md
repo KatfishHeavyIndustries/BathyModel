@@ -17,6 +17,23 @@ print.**
 
 ---
 
+## NOAA survey H13541 test (2026-12-28)
+
+**Changed:** files with no usable data, such as NOAA's Descriptive Report PDF, now
+give a plain message instead of a code traceback.
+
+**Ran**
+- Test suite: 137 of 137 passed on Python 3.12 and 3.13.
+- `H13541_Depths.txt` and `H13541_GeoImage.pdf`: 695 soundings each, identical
+  watertight models. All points are in the model. Distances are within 0.3% of
+  UTM. The outline was compared by eye with NOAA's image and matches.
+- Split into 6 tiles: all watertight.
+- `H13541_DR.pdf`: refused with the new message.
+- Merging the depths file with Pier 27 is refused, as listed below.
+
+**Known:** at the default Edge Filter of 3.0, a false strip joins a small separate
+patch to the main survey. 2.5 removes it with no holes; 2.25 and below open holes.
+
 ## Channel line survey test (2026-12-28)
 
 **Changed:** nothing in the code.

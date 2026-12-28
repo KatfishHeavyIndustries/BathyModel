@@ -9,6 +9,7 @@ from typing import Callable, Optional, Tuple
 
 import numpy as np
 
+from ..config import InputError
 from ..interpret import US_SURVEY_FOOT_M
 from ..survey import METRES_PER_DEGREE, Survey
 
@@ -82,7 +83,7 @@ def _describe_pillow(img):
     # ModelTiepointTag   = 33922 → (I, J, K, X, Y, Z) per tiepoint
     pixel_scale, tiepoints = tag.get(33550), tag.get(33922)
     if pixel_scale is None or tiepoints is None:
-        raise ValueError(
+        raise InputError(
             "GeoTIFF is missing geotransform tags (33550/33922). "
             "Install rasterio for full GeoTIFF support:  pip install rasterio"
         )
@@ -169,7 +170,7 @@ def _to_survey(r, log, min_resolution_m):
                 f"{stride_y}×{stride_x} cells")
     col, row, z, z_is = _points(r, stride_x, stride_y)
     if not len(z):
-        raise ValueError("GeoTIFF contains no valid data cells.")
+        raise InputError("GeoTIFF contains no valid data cells.")
 
     a, b, c, d, e, f = r.transform
     x, y = a * col + b * row + c, d * col + e * row + f

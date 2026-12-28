@@ -9,6 +9,7 @@ from typing import Optional
 
 import numpy as np
 
+from ..config import InputError
 from ..surface import highest_per_cell
 from ..survey import METRES_PER_DEGREE, Survey
 
@@ -100,7 +101,7 @@ def _georeference(root, shape):
         try:
             box[side[0]] = float(_text(root, f'.//{side}'))
         except ValueError:
-            raise ValueError("Could not find the survey's position in the BAG metadata "
+            raise InputError("Could not find the survey's position in the BAG metadata "
                              "(no corner point and no bounding box).")
     return _Grid(box['w'], box['s'],
                  (box['e'] - box['w']) / max(cols - 1, 1),
@@ -140,7 +141,7 @@ def _refinement_points(grid, meta, depth, cap):
             part  = same[k:k + step]
             index = cells['index'][part].astype(np.int64)[:, None] + np.arange(count)
             if index.max() >= len(depth):
-                raise ValueError("VR BAG is damaged: refinement data is shorter than "
+                raise InputError("VR BAG is damaged: refinement data is shorter than "
                                  "its index says.")
             z = depth[index].astype(float).ravel()
             x = (west[part][:, None] + i * cells['resolution_x'][part][:, None].astype(float)).ravel()
@@ -173,7 +174,7 @@ def read_bag(filepath, log=lambda _: None, min_resolution_m=None):
     try:
         xml = ET.fromstring(_metadata_xml(raw))
     except ET.ParseError as e:
-        raise ValueError(f"The BAG metadata is not valid XML ({e}).")
+        raise InputError(f"The BAG metadata is not valid XML ({e}).")
     grid, exact = _georeference(xml, elev.shape)
 
     log("⚑  BAG format detected — " + ("Variable Resolution (VR)" if vr else "Standard"))
@@ -200,7 +201,7 @@ def read_bag(filepath, log=lambda _: None, min_resolution_m=None):
     else:
         x, y, z = _grid_points(grid, elev)
     if not len(x):
-        raise ValueError("BAG contains no valid soundings.")
+        raise InputError("BAG contains no valid soundings.")
 
     if cap:
         total = len(x)

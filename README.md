@@ -656,12 +656,10 @@ several minutes at this step. VR BAG files at native resolution can have
 millions of points — use Max Resolution to reduce the load if needed. The GUI
 remains responsive throughout.
 
-**NOAA PDF: "No .txt attachment found"**
+**NOAA PDF: "This PDF has no soundings attached"**
 
-The PDF may be a chart rather than a GeoImage survey PDF. GeoImage PDFs
-contain an embedded `H#####_Depths.txt` file. Verify by opening the PDF in
-Adobe Acrobat and checking the Attachments panel (View → Navigation Panes →
-Attachments).
+Only GeoImage PDFs contain the `H#####_Depths.txt` soundings. Charts and
+Descriptive Reports (`H#####_DR.pdf`) do not.
 
 **BAG: "Could not find the survey's position"**
 

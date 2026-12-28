@@ -266,3 +266,17 @@ def test_large_geotiff_read_in_strips_is_complete(tmp_path, backend, monkeypatch
     monkeypatch.setattr(geotiff, '_STRIP_CELLS', 100)
     for before, after in zip(whole, (load_survey(src), load_survey(src, min_resolution_m=6))):
         assert np.array_equal(before.z, after.z) and np.array_equal(before.y, after.y)
+
+
+@pytest.mark.parametrize('attachment', [None, 'H1_read_me.txt'])
+def test_pdf_without_soundings_is_explained(tmp_path, attachment):
+    """NOAA's Descriptive Report looks like the GeoImage PDF but holds no data."""
+    from pypdf import PdfWriter
+    from bathymodel.config import InputError
+    w = PdfWriter()
+    w.add_blank_page(100, 100)
+    if attachment:
+        w.add_attachment(attachment, b'Depth Units: Meters')
+    w.write(str(tmp_path / 'a.pdf'))
+    with pytest.raises(InputError, match='GeoImage'):
+        load_survey(str(tmp_path / 'a.pdf'))
