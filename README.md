@@ -222,27 +222,29 @@ NOAA's standard format for gridded multibeam survey products. BAG files
 contain a regular elevation grid at the survey's native resolution and are
 significantly higher quality than the sounding data embedded in GeoImage PDFs.
 
-**Standard BAGs** are read directly from the supergrid elevation layer.
+**Position** comes from the exact corner point and cell size in the file, in its
+own coordinate system. If a file has only a rounded lat/lon bounding box, that
+is used instead and the log says the result is approximate.
 
-**Variable Resolution (VR) BAGs** — modern NOAA surveys use the VR variant
-which stores data at multiple resolutions. BathyModel v1.2 reconstructs the
-full native-resolution refinement layers, which can be 8×–32× finer than the
-supergrid:
+**Variable Resolution (VR) BAGs** — modern NOAA surveys often store finer grids
+inside each cell of a coarse one. BathyModel reads all of them, and uses the
+coarse value where a cell has no finer data:
 
 ```
 ⚑  BAG format detected — Variable Resolution (VR)
-✓  Supergrid: 512 × 512 cells   native resolution: 2.0 m
-   Reading refinement layers ...
-   Reconstructed: 4,218,903 points from 89,241 non-empty cells
+✓  Grid: 512 × 512 cells of 64.0 m
+   89,241 refined cells, resolution 1 – 16 m
 ```
 
-If the VR field names in a particular file don't match the OGC BAG spec,
-BathyModel falls back to the supergrid and logs the available field names
-so the issue can be reported.
+If the refinement layers cannot be read, the log says so and the coarse grid is
+used.
 
-**Max Resolution** — for very large VR BAGs (10M+ points), set the Max
-Resolution field in Parameters to limit memory use. Only refinement cells
-at or coarser than the specified value are read; finer cells are skipped.
+**Max Resolution** — for very large files, set this in Parameters to limit memory
+use. Only the shallowest sounding is kept in each square of that size, so shoals
+are never lost.
+
+**Heights** — BAG values are elevations by definition. A file with only positive
+values is land above the vertical datum, and is treated as such.
 
 **Where to get BAG files:**
 https://www.ncei.noaa.gov/maps/bathymetry/
@@ -264,12 +266,19 @@ US coastal zone at 1/9 arc-second (~3 m) resolution.
 ✓  12,847,203 valid cells loaded
 ```
 
-Geographic (lat/lon) CRS files are projected to metres automatically.
-Standard TIFF geotransform tags are used to recover coordinates.
+Lat/lon files are projected to metres. Feet and metres are read from the file,
+and heights are converted if their unit differs from the coordinates.
 
-**rasterio** — install for full CRS support (`pip install rasterio`). Without
-it, a built-in PIL fallback reader handles standard projected GeoTIFFs. Files
-with unusual CRS or rotated grids require rasterio.
+Values are heights if the file says so or any of them are negative. If every
+value is positive and the file does not say, they are treated as depths and the
+log warns; set **Z Values** to Elevations if that is wrong.
+
+**Max Resolution** keeps the shallowest value from each block of cells. It is in
+metres for every file, including lat/lon ones.
+
+**rasterio** — recommended (`pip install rasterio`). Without it, a simpler
+built-in reader handles north-up GeoTIFFs, but cannot read rotated grids or
+merge files in different coordinate systems.
 
 The Nominal Grid Spacing field is cleared automatically when a `.tif` or
 `.tiff` file is selected.
@@ -419,14 +428,20 @@ files must share a coordinate system:
 
 | Files | Result |
 |---|---|
-| All latitude/longitude (NOAA `.txt`, `.pdf`, most `.bag`, lat/lon `.tif`) | Lined up on a shared origin |
-| All in the same State Plane or UTM zone | Lined up directly; feet and metres are converted to the first file's unit |
-| A mix of lat/lon and State Plane or UTM | Refused, with the files listed |
-| GeoTIFFs in different named coordinate systems | Refused, with the systems listed |
+| All latitude/longitude (NOAA `.txt`, `.pdf`, lat/lon `.tif`) | Lined up on a shared origin |
+| Any mix where at least one file names its projected system (most `.bag` and `.tif`) | Converted to that system. Needs rasterio |
+| `.xyz` files in the same State Plane or UTM zone | Lined up directly; feet and metres are converted to the first file's unit |
+| `.xyz` files with lat/lon files only | Refused, with the files listed |
+
+An `.xyz` file never says which system it uses, so it is assumed to match the
+others. Check that it does.
 
 To combine a port authority State Plane survey with NOAA lat/lon data, convert
-one of them first in GIS software. BathyModel does not check vertical datums, so
-surveys measured from different ones (such as MLLW and NAVD88) will show a step.
+one of them first in GIS software.
+
+BathyModel does not check vertical datums. Surveys measured from different ones
+(such as MLLW and NAVD88) will show a step, and the higher one hides the other
+where they overlap. NOAA BAG and BlueTopo GeoTIFF files often differ this way.
 
 ### Where surveys overlap
 
@@ -581,26 +596,11 @@ secondary survey with a coarser point spacing:
   Mixed-resolution data detected — coarser spacing: 1.15mm (0.5% of edges)
 ```
 
-**BAG log example (VR):**
-
-```
-Loading H13541_MB_VR_MLLW_1of1.bag ...
-⚑  BAG format detected — Variable Resolution (VR)
-✓  Supergrid: 512 × 512 cells   native resolution: 2.0 m
-   Reading refinement layers ...
-   Reconstructed: 4,218,903 points from 89,241 non-empty cells
-  4,218,903 points   Elevation -56.42 to -1.10 m
-  Footprint : 145.0 × 200.0 mm
-  Scale     : 1 mm = 75.4 m  (1 : 75,400)
-  Z range   : 5.0 – 13.2 mm  (×3.0 exaggeration)
-```
-
 **GeoTIFF log example:**
 
 ```
 Loading Chandeleur_Islands_CUDEM_1m.tif ...
 ⚑  GeoTIFF detected — 14400×7200 grid
-   Detected metric coordinates (UTM/projected metres)
 ✓  12,847,203 valid cells loaded
 ```
 
@@ -626,7 +626,7 @@ Edge Filter from 3.0 to about 2.0.
 **Very flat model with no visible relief**
 
 Increase Z-Height Exaggeration. Harbour surveys often need 6×–15× to show
-meaningful relief at 200mm scale. BAG supergrid data at 29m resolution will
+meaningful relief at 200mm scale. Coarse BAG data will
 also appear smoother than a high-resolution pier survey — this is a data
 resolution limitation, not a BathyModel issue.
 
@@ -661,37 +661,25 @@ contain an embedded `H#####_Depths.txt` file. Verify by opening the PDF in
 Adobe Acrobat and checking the Attachments panel (View → Navigation Panes →
 Attachments).
 
-**BAG: "Could not parse bounding box from BAG metadata XML"**
+**BAG: "Could not find the survey's position"**
 
-The metadata XML in the BAG file uses an unusual structure. Please report the
-survey number so the parser can be updated.
+The file has neither a corner point nor a bounding box. Please report the survey
+number so the reader can be updated.
 
-**BAG: VR field names don't match spec**
+**BAG: "Refinement layers not readable"**
 
-```
-⚠  VR field names don't match spec — missing: {'dimensions_x', ...}
-   Present fields: {...}
-   Falling back to supergrid reader
-```
-
-The VR metadata compound dataset uses non-standard field names. BathyModel
-falls back to the coarse supergrid automatically. Please report the survey
-number and the "Present fields" line so native VR support can be extended to
-that file's naming convention.
+The file's fine grids use an unknown layout, so only the coarse grid was used.
+Please report the survey number and the fields listed as missing.
 
 **BAG: h5py ImportError**
 
 Run `pip install h5py` then rebuild the exe with PyInstaller.
 
-**GeoTIFF: rasterio not installed**
+**GeoTIFF: "rasterio is not available"**
 
-```
-  rasterio not installed — using PIL fallback reader
-```
-
-This is informational, not an error. Standard projected GeoTIFFs load via the
-built-in PIL reader. Install rasterio (`pip install rasterio`) for full CRS
-support including geographic (lat/lon) files and rotated grids.
+The simpler built-in reader was used. That is fine for most files. Install
+rasterio for rotated grids and for merging different coordinate systems. In a
+packaged build, see [Building from Source](#building-from-source).
 
 **GeoTIFF: "missing geotransform tags"**
 
@@ -774,8 +762,10 @@ python -m pytest
 Run from your `Scripts\` folder in Command Prompt:
 
 ```
-pyinstaller --onefile --windowed --icon=BathyModel.ico --name=BathyModel BathyModel.py
+pyinstaller --onefile --windowed --collect-all rasterio --icon=BathyModel.ico --name=BathyModel BathyModel.py
 ```
+
+`--collect-all rasterio` is needed; without it the exe cannot use rasterio.
 
 The exe will be at `dist\BathyModel.exe`. Copy it to your release folder
 alongside the README.

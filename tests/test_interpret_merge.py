@@ -110,8 +110,8 @@ def test_z_direction():
 
 def test_elevation_grids():
     assert elevations([30, 30, -4], z_is='elevation', warned=False) == [30, 30, -4]
-    assert elevations([10, 20], z_is='elevation', warned=True) == [-10, -20]
-    assert elevations([10, 20], z_is='elevation', z_values='elevation') == [10, 20]
+    assert elevations([10, 20], z_is='elevation', warned=False) == [10, 20]
+    assert elevations([10, 20], z_is='elevation', z_values='depth') == [-10, -20]
     # a merge-wide setting must not turn over a file that states its direction
     assert elevations([-10, -20], z_is='elevation', z_values='depth', merging=True) == [-10, -20]
 
@@ -228,11 +228,43 @@ def test_lonlat_with_projected_is_refused(tmp_path):
         merge(files)
 
 
-def test_different_named_systems_are_refused():
+def utm_and_lonlat():
+    """The same four corners in UTM zone 10N and in lat/lon."""
+    from rasterio.warp import transform
+    x, y = np.array([550_000., 551_000, 550_000, 551_000]), np.array([4.18e6, 4.18e6, 4.181e6, 4.181e6])
+    lon, lat = (np.array(v) for v in transform('EPSG:26910', 'EPSG:4326', x, y))
+    z = np.array([-10., -20, -30, -40])
+    return (Survey(x, y, z, 'm', crs='EPSG:26910'), Survey(lon, lat, z, 'm', lonlat=True))
+
+
+@pytest.mark.parametrize('flip', [False, True])
+def test_lonlat_is_moved_into_a_named_projected_system(flip):
+    pytest.importorskip('rasterio')
+    from bathymodel.merge import _to_common_coordinates
+    pair = utm_and_lonlat()[::-1 if flip else 1]
+    a, b = _to_common_coordinates(list(pair), ['a', 'b'], quiet)
+    assert np.allclose(a.x, b.x, atol=.01) and np.allclose(a.y, b.y, atol=.01)
+    assert np.allclose(a.z, b.z) and a.coord_unit == b.coord_unit == 'm'
+
+
+def test_named_systems_and_heights_are_converted_together():
+    """UTM metres into State Plane feet (California 3)."""
+    warp = pytest.importorskip('rasterio.warp')
+    from bathymodel.merge import _to_common_coordinates
+    utm, _ = utm_and_lonlat()
+    x, y = (np.array(v) for v in warp.transform('EPSG:26910', 'EPSG:2227', utm.x, utm.y))
+    port = Survey(x, y, utm.z / US_SURVEY_FOOT_M, 'ft', crs='EPSG:2227')
+    a, b = _to_common_coordinates([port, utm], ['port', 'utm'], quiet)
+    assert np.allclose(a.x, b.x, atol=.05) and np.allclose(a.y, b.y, atol=.05)
+    assert np.allclose(a.z, b.z, atol=1e-6) and b.coord_unit == 'ft'
+
+
+def test_converting_systems_without_rasterio_is_explained(monkeypatch):
     from bathymodel.merge import _to_common_coordinates
     x = np.arange(4.)
     pair = [Survey(x, x, x, 'm', crs=c) for c in ('EPSG:26910', 'EPSG:26911')]
-    with pytest.raises(InputError, match='EPSG:26911'):
+    monkeypatch.setitem(__import__('sys').modules, 'rasterio.warp', None)
+    with pytest.raises(InputError, match='rasterio'):
         _to_common_coordinates(pair, ['a.tif', 'b.tif'], quiet)
 
 

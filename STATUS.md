@@ -1,21 +1,18 @@
 # Status
 
-Updated with every commit, newest entry first. All testing so far is on Linux
-with made-up survey data. **Nothing has been tested on Windows, with a real
-survey file, in a slicer, or in print.**
+Updated with every commit, newest entry first. Testing is on Linux, mostly with
+made-up survey data; BAG and GeoTIFF have also been tested with real NOAA files.
+**Nothing has been tested on Windows, with a real pier `.xyz` or a real VR BAG,
+in a slicer, or in print.**
 
 ## Known broken now
 
 | Problem | Planned |
 |---|---|
-| Merging lat/lon files with State Plane or UTM files is refused, not supported | Not planned yet |
-| Vertical datums (MLLW, NAVD88) are not checked or converted when merging | Not planned yet |
-| Projected GeoTIFFs in feet are read as metres | Phase 4 |
-| VR BAG: files using the field name `index` load the coarse grid only | Phase 4 |
-| Standard BAG positions come from a rounded lat/lon box, so width can be off | Phase 4 |
-| Max Resolution crashes on lat/lon GeoTIFFs and leaves holes in VR BAGs | Phase 4 |
-| GeoTIFF without rasterio crashes if the "no data" value is negative | Phase 4 |
-| The packaged app does not include rasterio properly, so it hits the crash above | Phase 4 |
+| Merging `.xyz` files with lat/lon files is refused unless another file names a projected system | Not planned yet |
+| Vertical datums are not checked when merging. A real NOAA BAG and GeoTIFF of the same water differ by 0.5 m, so the higher one hides the other | Not planned yet |
+| `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
+| Merging a fine and a coarse survey can be logged as a "track-line survey", which loosens the edge filter | Not planned yet |
 | Tiles are not watertight; "sockets" are bumps; pins can float outside the model | Phase 5 |
 | A non-numeric entry leaves the Generate button disabled | Phase 5 |
 | Selecting several files keeps the 15 ft spacing, even for metric files | Phase 5 |
@@ -24,6 +21,39 @@ survey file, in a slicer, or in print.**
 | Font size is ignored where the Linux fonts are missing, so probably on Windows | Phase 5 |
 
 ---
+
+## Phase 4: BAG and GeoTIFF loading (2026-12-28)
+
+**Changed**
+- VR BAGs load at full resolution. Previously every correctly made one fell back
+  to the coarse grid.
+- BAG positions are exact, taken from the corner point instead of a rounded box.
+- Max Resolution works on lat/lon GeoTIFFs, leaves no holes in VR BAGs, and keeps
+  the shallowest value.
+- GeoTIFF: feet and height units are read from the file, and the built-in reader
+  handles negative "no data" values.
+- Files in different coordinate systems can be merged if one names a projected
+  system.
+- Fixed a phase 3 mistake: BAGs with only positive values were turned upside
+  down. A real San Francisco file showed they are land.
+- The build command needs `--collect-all rasterio` (see README).
+
+**Ran**
+- Test suite: 110 of 110 passed on Python 3.12 and 3.13.
+- 7 real NOAA files (4 BAG, 3 GeoTIFF): every value and position matches GDAL,
+  the standard reader.
+- VR BAG checked against GDAL on made-up files only: matches.
+- A real BAG merged with NOAA's GeoTIFF of the same water: positions line up.
+  Depths agree to about 1 cm after the 0.5 m datum difference.
+- A real 4.9-million-point BAG: 4 seconds, about 620 MB of memory, watertight.
+- The real window on a virtual display, 11 runs including real files: as expected.
+- Packaged app on Linux with the new build command: 2 real and 2 made-up files
+  worked.
+- Against phase 2: XYZ, NOAA and tiled output byte-identical. Some BAG and
+  GeoTIFF output changed, as intended.
+
+**Not tested:** a real VR BAG, rotated GeoTIFFs, real GeoTIFFs in feet, or the
+new build command on Windows.
 
 ## Phase 3: merging, units, depth direction (2026-12-28)
 

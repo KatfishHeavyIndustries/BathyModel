@@ -2,135 +2,201 @@
 # Licensed under the GNU GPL version 3; see LICENSE.
 """GeoTIFF bathymetry, via rasterio or a Pillow fallback."""
 
+import math
+import re
+from dataclasses import dataclass
+from typing import Callable, Optional, Tuple
+
 import numpy as np
 
-from ..survey import Survey
+from ..interpret import US_SURVEY_FOOT_M
+from ..survey import METRES_PER_DEGREE, Survey
+
+_CUDEM_NODATA = -999999
+_MAX_HEIGHT   = 40_000       # beyond any real depth or height, in feet or metres
+_STRIP_CELLS  = 16_000_000   # cells handled at a time
 
 
-def read_geotiff_pil(filepath, log, min_resolution_m=None):
-    """
-    Fallback GeoTIFF reader using Pillow only (no rasterio).
-    Reads geotransform from standard TIFF tags (33550 / 33922).
-    Works for projected CRS files. For geographic (lat/lon) CRS the
-    caller should use read_geotiff() with rasterio instead.
-    """
-    from PIL import Image
-    img = Image.open(filepath)
-    data = np.array(img).astype(float)
-    if data.ndim == 3:
-        data = data[:, :, 0]   # first band
+@dataclass
+class _Raster:
+    """What a GeoTIFF says about itself, however it was opened."""
+    rows: int
+    cols: int
+    transform: Tuple[float, ...]   # a, b, c, d, e, f: x = a·col + b·row + c, y = d·col + e·row + f
+    nodata: Optional[float]
+    crs: Optional[str]
+    lonlat: bool
+    xy_unit: Optional[str]
+    z_unit: Optional[str]
+    heights: bool                  # the file says its values are positive up
+    read_rows: Callable            # (first, last) -> 2-D array
 
+
+def _unit(name):
+    """'ft', 'm' or None from the many ways files spell them."""
+    name = (name or '').strip().lower()
+    if re.match(r'(us[ _-]?(survey)?|international)?[ _-]*(foot|feet|ft)', name):
+        return 'ft'
+    if name == 'm' or re.match(r'met(re|er)s?\b', name):
+        return 'm'
+    return None
+
+
+def _says_heights(description, wkt):
+    """True if the band name or vertical datum says values are positive up."""
+    return (bool(re.search(r'elevation|height|topo', description or '', re.I))
+            or bool(re.search(r'VERT(_CS|CRS)\[', wkt)
+                    and re.search(r'\bup\b', wkt[wkt.index('VERT'):], re.I)))
+
+
+def _looks_lonlat(x, y):
+    return abs(x) <= 180 and abs(y) <= 90
+
+
+def _describe_rasterio(src):
+    crs  = src.crs
+    wkt  = crs.to_wkt() if crs else ''
+    vert = re.search(r'VERT(?:_CS|CRS)\[.*?UNIT\["([^"]+)"', wkt, re.S)
+    scale, offset = src.scales[0], src.offsets[0]
+
+    def read_rows(first, last):
+        data = src.read(1, window=((first, last), (0, src.width))).astype(float)
+        if (scale, offset) != (1.0, 0.0):
+            data = np.where(data == src.nodata, np.nan, data * scale + offset)
+        return data
+
+    t = src.transform
+    lonlat = crs.is_geographic if crs else _looks_lonlat(t.c, t.f)
+    return _Raster(
+        src.height, src.width, tuple(t)[:6], src.nodata,
+        crs.to_string() if crs else None, lonlat,
+        'm' if lonlat else _unit(crs.linear_units) if crs else None,
+        _unit(src.units[0]) or _unit(vert.group(1) if vert else None),
+        _says_heights(src.descriptions[0], wkt), read_rows)
+
+
+def _describe_pillow(img):
     tag = getattr(img, 'tag_v2', {}) or {}
 
     # ModelPixelScaleTag = 33550 → (ScaleX, ScaleY, ScaleZ)
     # ModelTiepointTag   = 33922 → (I, J, K, X, Y, Z) per tiepoint
-    pixel_scale = tag.get(33550)
-    tiepoints   = tag.get(33922)
-
+    pixel_scale, tiepoints = tag.get(33550), tag.get(33922)
     if pixel_scale is None or tiepoints is None:
         raise ValueError(
             "GeoTIFF is missing geotransform tags (33550/33922). "
             "Install rasterio for full GeoTIFF support:  pip install rasterio"
         )
+    data = np.array(img)
+    if data.ndim == 3:
+        data = data[:, :, 0]   # first band
 
-    dx       =  float(pixel_scale[0])   # pixel width  (east positive)
-    dy       = -float(pixel_scale[1])   # pixel height (north positive → stored positive, Y decreases)
-    origin_x =  float(tiepoints[3])
-    origin_y =  float(tiepoints[4])
+    # GeoKeyDirectoryTag: groups of (key, location, count, value); 0 = value is inline
+    flat = tag.get(34735) or ()
+    keys = {flat[i]: flat[i + 3] for i in range(4, len(flat) - 3, 4) if flat[i + 1] == 0}
+    epsg = keys.get(3072) or keys.get(2048)
+    crs  = f"EPSG:{epsg}" if epsg and epsg < 32767 else None
 
-    rows_g, cols_g = data.shape
-    log(f"⚑  GeoTIFF detected (PIL reader) — {rows_g}×{cols_g} grid")
+    dx, dy = float(pixel_scale[0]), float(pixel_scale[1])
+    i, j, x, y = (float(tiepoints[k]) for k in (0, 1, 3, 4))
+    half = 0.5 if keys.get(1025) == 2 else 0.0   # tie point is a cell centre, not a corner
+    left, top = x - (i + half) * dx, y + (j + half) * dy
+    lonlat = keys[1024] == 2 if keys.get(1024) in (1, 2) else _looks_lonlat(left, top)
 
-    # Stride for decimation
-    stride = 1
-    if min_resolution_m is not None and dx > 0:
-        stride = max(1, int(min_resolution_m / dx))
-    if stride > 1:
-        data = data[::stride, ::stride]
-        rows_g, cols_g = data.shape
-        log(f"   Stride {stride} applied → {rows_g}×{cols_g}")
+    nodata = tag.get(42113)   # stored as text
+    if isinstance(nodata, tuple):
+        nodata = nodata[0]
+    try:
+        nodata = float(str(nodata).strip('\0 '))
+    except ValueError:
+        nodata = None
+    unit = {9001: 'm', 9002: 'ft', 9003: 'ft'}
+    return _Raster(data.shape[0], data.shape[1], (dx, 0., left, 0., -dy, top), nodata, crs,
+                   lonlat, 'm' if lonlat else unit.get(keys.get(3076)), unit.get(keys.get(4099)),
+                   False, lambda first, last: data[first:last].astype(float))
 
-    # Nodata: try tag 42113, fall back to -999999 (CUDEM convention)
-    nodata_tag = tag.get(42113)
-    nodata_val = float(nodata_tag[0]) if nodata_tag else None
 
-    nodata_mask = np.ones(data.shape, dtype=bool)
-    if nodata_val is not None:
-        nodata_mask &= (data != nodata_val)
-    nodata_mask &= (data != -999999) & np.isfinite(data)
+def _cell_size_m(r):
+    """Width and height of a cell in metres."""
+    a, b, _, d, e, f = r.transform
+    dx, dy = math.hypot(a, d), math.hypot(b, e)
+    if r.lonlat:
+        lat = f + d * r.cols / 2 + e * r.rows / 2
+        return dx * METRES_PER_DEGREE * math.cos(math.radians(lat)), dy * METRES_PER_DEGREE
+    k = US_SURVEY_FOOT_M if r.xy_unit == 'ft' else 1.0
+    return dx * k, dy * k
 
-    if not np.any(nodata_mask):
+
+def _points(r, stride_x, stride_y):
+    """
+    Returns (col, row, z, z_is) for every valid cell. With a stride, each block
+    of cells is reduced to its shallowest value at the block's centre.
+    z_is is None if the grid could hold positive depths instead of heights.
+    """
+    starts_x = np.arange(0, r.cols, stride_x)
+    centre_x = (starts_x + np.minimum(starts_x + stride_x, r.cols)) / 2
+    strip    = max(1, _STRIP_CELLS // (r.cols * stride_y)) * stride_y
+    out = []
+    for first in range(0, r.rows, strip):
+        last = min(first + strip, r.rows)
+        data = r.read_rows(first, last)
+        bad  = ~np.isfinite(data) | (data == _CUDEM_NODATA) | (np.abs(data) > _MAX_HEIGHT)
+        if r.nodata is not None:
+            bad |= data == r.nodata
+        data[bad] = np.nan
+        starts_y = np.arange(0, last - first, stride_y)
+        centre_y = first + (starts_y + np.minimum(starts_y + stride_y, last - first)) / 2
+        high = low = data
+        if stride_x > 1 or stride_y > 1:
+            high = np.fmax.reduceat(np.fmax.reduceat(data, starts_y, axis=0), starts_x, axis=1)
+            low  = np.fmin.reduceat(np.fmin.reduceat(data, starts_y, axis=0), starts_x, axis=1)
+        j, i = np.nonzero(np.isfinite(high))
+        out.append((centre_x[i], centre_y[j], high[j, i], low[j, i]))
+    col, row, high, low = (np.concatenate(a) for a in zip(*out))
+    if r.heights or not len(low) or low.min() < 0:
+        return col, row, high, 'elevation'
+    return col, row, low, None   # as depths, the smallest value is the shallowest
+
+
+def _to_survey(r, log, min_resolution_m):
+    log(f"⚑  GeoTIFF detected — {r.rows}×{r.cols} grid")
+    stride_x = stride_y = 1
+    if min_resolution_m:
+        # The tolerance stops 6.0000001 / 2 becoming 4
+        stride_x, stride_y = (max(1, math.ceil(min_resolution_m / size - 1e-6))
+                              for size in _cell_size_m(r))
+        if stride_x > 1 or stride_y > 1:
+            log(f"   Max Resolution {min_resolution_m:g} m: shallowest value kept from each "
+                f"{stride_y}×{stride_x} cells")
+    col, row, z, z_is = _points(r, stride_x, stride_y)
+    if not len(z):
         raise ValueError("GeoTIFF contains no valid data cells.")
 
-    r_idx, c_idx = np.where(nodata_mask)
-    xs_raw = origin_x + (c_idx * stride) * dx
-    ys_raw = origin_y - (r_idx * stride) * abs(dy)
-    zs     = data[nodata_mask]
-
-    log(f"✓  {int(np.sum(nodata_mask)):,} valid cells loaded (PIL reader)")
-
-    # Heuristic: if coordinates look geographic, project to metres
-    lonlat = abs(origin_x) <= 180 and abs(origin_y) <= 90
-    if lonlat:
-        log("   Geographic CRS detected — projecting to metres")
-        log("   (install rasterio for proper CRS handling: pip install rasterio)")
-
-    return Survey(xs_raw, ys_raw, zs, "m", z_is="elevation", lonlat=lonlat)
+    a, b, c, d, e, f = r.transform
+    x, y = a * col + b * row + c, d * col + e * row + f
+    if r.xy_unit and r.z_unit and r.xy_unit != r.z_unit:
+        log(f"   Heights converted from {r.z_unit} to {r.xy_unit}")
+        z = z * (US_SURVEY_FOOT_M if r.xy_unit == 'm' else 1 / US_SURVEY_FOOT_M)
+    elif r.xy_unit == 'ft' and not r.z_unit:
+        log("  ⚠  The file does not state its height unit — assuming feet, like its coordinates")
+    log(f"✓  {len(z):,} valid cells loaded")
+    if z_is is None:
+        log("  ⚠  Every value is positive and the file does not say what they are — "
+            "treated as depths. If they are heights, set Z Values to Elevations.")
+    return Survey(x, y, z, r.xy_unit, z_is=z_is, lonlat=r.lonlat, crs=r.crs)
 
 
 def read_geotiff(filepath, log=lambda _: None, min_resolution_m=None):
     """
     Read a GeoTIFF bathymetry file and return a Survey.
     Uses rasterio when available for full CRS support; falls back to a
-    Pillow-based reader for simple projected GeoTIFFs.
-    Supports optional resolution cap via striding (Feature 6).
+    Pillow-based reader for simple north-up GeoTIFFs.
     """
     try:
         import rasterio
-        from rasterio.transform import xy as rio_xy
-    except ImportError:
-        log("  rasterio not installed — using PIL fallback reader")
-        log("  For full CRS support:  pip install rasterio")
-        return read_geotiff_pil(filepath, log=log, min_resolution_m=min_resolution_m)
-
+    except ImportError as e:
+        from PIL import Image
+        log(f"  rasterio is not available ({e}) — using the simpler built-in reader")
+        with Image.open(filepath) as img:
+            return _to_survey(_describe_pillow(img), log, min_resolution_m)
     with rasterio.open(filepath) as src:
-        transform  = src.transform
-        crs        = src.crs
-        nodata     = src.nodata
-        native_res = abs(transform.a)   # pixel width in CRS units
-
-        # ── Decimation stride (Feature 6) ────────────────────────────────────
-        stride = 1
-        if min_resolution_m is not None and native_res > 0:
-            stride = max(1, int(min_resolution_m / native_res))
-
-        data = src.read(1, out_shape=(
-            1,
-            max(1, src.height // stride),
-            max(1, src.width  // stride),
-        ), resampling=rasterio.enums.Resampling.nearest).squeeze().astype(float)
-
-        # Rebuild transform for strided read
-        from rasterio.transform import from_bounds
-        strided_transform = from_bounds(
-            *src.bounds, data.shape[1], data.shape[0])
-
-    rows_g, cols_g = data.shape
-    log(f"⚑  GeoTIFF detected — {rows_g}×{cols_g} grid"
-        + (f" (stride {stride})" if stride > 1 else ""))
-
-    nodata_mask = (data != nodata) if nodata is not None else np.ones(data.shape, dtype=bool)
-    mask = np.isfinite(data) & nodata_mask & (data != -999999)   # -999999 = CUDEM nodata
-    if not np.any(mask):
-        raise ValueError("GeoTIFF contains no valid data cells.")
-
-    r_idx, c_idx = np.where(mask)
-    xs_raw, ys_raw = rio_xy(strided_transform, r_idx, c_idx)
-    xs_raw = np.array(xs_raw)
-    ys_raw = np.array(ys_raw)
-    zs     = data[mask]
-
-    log(f"✓  {int(np.sum(mask)):,} valid cells loaded")
-    return Survey(xs_raw, ys_raw, zs, "m", z_is="elevation",
-                  lonlat=bool(crs and crs.is_geographic),
-                  crs=crs.to_string() if crs else None)
+        return _to_survey(_describe_rasterio(src), log, min_resolution_m)

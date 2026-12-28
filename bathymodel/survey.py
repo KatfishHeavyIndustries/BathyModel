@@ -7,7 +7,8 @@ from typing import Optional
 
 import numpy as np
 
-EARTH_RADIUS_M = 6_371_000.0
+EARTH_RADIUS_M    = 6_371_000.0
+METRES_PER_DEGREE = EARTH_RADIUS_M * np.pi / 180
 
 
 @dataclass

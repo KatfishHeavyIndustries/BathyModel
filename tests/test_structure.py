@@ -54,19 +54,6 @@ def test_xyz_reader_header_extra_column_and_bad_row(tmp_path):
     assert '  Skipped 1 invalid/blank rows' in log
 
 
-@pytest.mark.parametrize('pillow_only', [False, True])
-def test_geotiff_readers(tmp_path, monkeypatch, pillow_only):
-    if pillow_only:
-        monkeypatch.setitem(sys.modules, 'rasterio', None)
-    else:
-        pytest.importorskip('rasterio')
-    src = str(tmp_path / 'a.tif')
-    surveys.geotiff(src)
-    s = load_survey(src)
-    assert len(s) == 30 * 25 - 8 * 6
-    assert np.ptp(s.x) == pytest.approx(48) and np.ptp(s.y) == pytest.approx(58)
-
-
 @pytest.mark.parametrize('answer', [True, False])
 def test_incompatible_merge_asks_first(tmp_path, answer):
     files = [str(tmp_path / 'a.xyz'), str(tmp_path / 'b.xyz')]

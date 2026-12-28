@@ -65,32 +65,53 @@ def check_coordinate_compatibility(surveys, tolerance=5000, log=lambda _: None):
     return True, "compatible"
 
 
+def _reproject(survey, crs, unit):
+    """Move a survey into another coordinate system, whose unit is given."""
+    try:
+        from rasterio.warp import transform
+    except ImportError:
+        raise InputError("Merging files in different coordinate systems needs rasterio.\n"
+                         "Install it with:  pip install rasterio")
+    x, y = transform(survey.crs or 'EPSG:4326', crs, survey.x, survey.y)
+    x, y = np.array(x), np.array(y)
+    if not (np.isfinite(x).all() and np.isfinite(y).all()):
+        raise InputError("These files are too far apart to share a coordinate system.")
+    z = convert_unit(survey, unit).z
+    return replace(survey, x=x, y=y, z=z, coord_unit=unit, lonlat=False, crs=crs)
+
+
 def _to_common_coordinates(surveys, names, log):
     """Put every survey on one origin and unit, or explain why that is impossible."""
-    lonlat = [s.lonlat for s in surveys]
-    if any(lonlat) and not all(lonlat):
-        def listing(flag):
-            return ', '.join(n for n, geo in zip(names, lonlat) if geo is flag)
-        raise InputError(
-            "These files cannot be lined up, so they were not merged.\n"
-            f"  Latitude/longitude: {listing(True)}\n"
-            f"  Projected (State Plane, UTM): {listing(False)}\n"
-            "Convert them to one coordinate system first, or process them separately.")
-    if all(lonlat):
+    if all(s.lonlat for s in surveys):
         b = np.array([s.bounds for s in surveys])
         origin = ((b[:, 0].min() + b[:, 1].max()) / 2, (b[:, 2].min() + b[:, 3].max()) / 2)
         return [project_lonlat(s, origin) for s in surveys]
 
-    systems = {s.crs for s in surveys if s.crs}
-    if len(systems) > 1:
+    # Prefer a projected system that a file names; others can be moved into it
+    named = next((s for s in surveys if s.crs and not s.lonlat), None)
+    if named is None and any(s.lonlat for s in surveys):
+        def listing(flag):
+            return ', '.join(n for n, s in zip(names, surveys) if s.lonlat is flag)
         raise InputError(
-            "These files use different coordinate systems, so they were not merged:\n"
-            + '\n'.join(f"  {n}: {s.crs}" for n, s in zip(names, surveys) if s.crs))
-    unit = surveys[0].coord_unit
+            "These files cannot be lined up, so they were not merged.\n"
+            f"  Latitude/longitude: {listing(True)}\n"
+            f"  Projected, but the file does not say which system: {listing(False)}\n"
+            "Convert them to one coordinate system first, or process them separately.")
+
+    out  = []
+    unit = named.coord_unit if named else surveys[0].coord_unit
     for i, s in enumerate(surveys):
-        if s.coord_unit != unit:
+        if s.lonlat or (s.crs and s.crs != named.crs):
+            log(f"  [{i+1}] converted to the shared coordinate system")
+            s = _reproject(s, named.crs, unit)
+        elif s.coord_unit != unit:
             log(f"  [{i+1}] converted from {s.coord_unit} to {unit}")
-    return [convert_unit(s, unit) for s in surveys]
+            s = convert_unit(s, unit)
+        if named and not s.crs:
+            log(f"  [{i+1}] does not name its coordinate system — "
+                f"assumed to match the other files")
+        out.append(s)
+    return out
 
 
 def _thin_to_own_scale(s):

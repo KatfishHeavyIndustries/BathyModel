@@ -63,18 +63,12 @@ def _settle_unit(survey, wanted, log):
 
 
 def _settle_z(survey, wanted, merging, log):
-    # Elevation grids are sometimes published as positive depths
-    stated = survey.z_is
-    if stated == 'elevation' and survey.z.min() >= 0:
-        stated = None
-        log("  ⚠  Every value is positive — treating them as depths. "
-            "If they are heights, set Z Values to Elevations.")
     # In a merge the setting fills in for files that do not say, and must not
     # turn over the ones that do
-    if wanted != 'auto' and not (merging and stated):
+    if wanted != 'auto' and not (merging and survey.z_is):
         return wanted
-    if stated:
-        return stated
+    if survey.z_is:
+        return survey.z_is
     z_is, confident = guess_z_direction(survey.z)
     if not confident:
         other = {'depth': 'Elevations', 'elevation': 'Depths'}[z_is]
