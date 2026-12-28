@@ -1,9 +1,9 @@
 # Status
 
-Updated with every commit, newest entry first. Testing is on Linux, mostly with
-made-up survey data; BAG and GeoTIFF have also been tested with real NOAA files.
-**Nothing has been tested on Windows, with a real pier `.xyz` or a real VR BAG,
-in a slicer, or in print.**
+Updated with every commit, newest entry first. Testing is on Linux with five real
+San Francisco pier and harbour surveys, real NOAA files and made-up data.
+**Nothing has been tested on Windows, with a real VR BAG, in a slicer, or in
+print.**
 
 ## Known broken now
 
@@ -12,9 +12,37 @@ in a slicer, or in print.**
 | Merging `.xyz` files with lat/lon files is refused unless another file names a projected system | Not planned yet |
 | Vertical datums are not checked when merging. A real NOAA BAG and GeoTIFF of the same water differ by 0.5 m, so the higher one hides the other | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
-| Merging a fine and a coarse survey can be logged as a "track-line survey", which loosens the edge filter | Not planned yet |
+| The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
+| A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## Fixes from real pier surveys (2026-12-28)
+
+Tested with Pier 27, 35 and 45 (15 ft), Fishermans Wharf Harbor (3 ft) and the
+merge check file.
+
+**Fixed**
+- Merging Pier 45 with the harbour crashed. Phase 2 mistake: rounding made it turn
+  over a flat sliver of a triangle.
+- Merges could fill pier slips and gaps with false seabed. This was in v1.2 too.
+  Each file's spacing is now measured before merging.
+- Labels are also found in names with underscores, such as `Pier_45`.
+
+**Ran**
+- Test suite: 135 of 135 passed on Python 3.12 and 3.13. The new crash and gap
+  tests fail on the previous version.
+- Each file alone: watertight. v1.2 left 1,302 to 1,775 open edges on the first
+  four.
+- Pier surveys: every survey point is in the model at its exact depth. Harbour:
+  the shallowest point is kept, and 98% of points are between 0.3 ft deeper and
+  1.2 ft shallower than surveyed, because the 1 mm grid keeps the shallowest.
+- Merges of 2 and 4 files: watertight. The outline area of Pier 27 + 35 equals the
+  two piers separately; Pier 45 + harbour is within 1% of the merge check file.
+- 12 tiled runs, 60 tiles: all watertight, within size, none overlap.
+- The window (batch, merge, tiled merge, single) and the packaged Linux app
+  worked.
+- The survey files are not in the repo.
 
 ## Phase 5: tiles, window, fonts (2026-12-28)
 

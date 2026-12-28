@@ -68,3 +68,11 @@ def test_incompatible_merge_asks_first(tmp_path, answer):
     result = run_merged(files, '', str(out), log=lambda _: None, confirm=confirm)
     assert len(asked) == 1 and 'incompatible' in asked[0]
     assert (result is not None) == answer == out.exists()
+
+
+@pytest.mark.parametrize('stem, label', [
+    ('01 - Pier 27 - 15x15 - Shoal Bias - San Francisco Bay', 'Pier 27'), ('a_pier_45_b', 'pier 45'),
+    ('Pier35', 'Pier35'), ('Fishermans Wharf Harbor', '')])
+def test_label_from_file_name(stem, label):
+    from bathymodel.gui import label_from_stem
+    assert label_from_stem(stem) == label

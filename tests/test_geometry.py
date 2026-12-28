@@ -136,3 +136,15 @@ def test_edge_filter_that_removes_everything_is_explained():
 def test_unprintable_settings_are_rejected(bad):
     with pytest.raises(ValueError):
         Settings(**bad).validate()
+
+
+def test_sliver_with_unreliable_direction_does_not_break_the_surface():
+    """
+    Coordinates from the real Pier 45 and harbour merge. Three points lie on one
+    line, so rounding gives the first triangle a negative area.
+    """
+    x = np.array([197.69008662175168, 195.38017324350335, 196.5351299326275, 198.])
+    y = np.array([48.469682386910485, 50.7795957651588, 49.62463907603465, 52.])
+    solid = build_solid(ModelPoints(x, y, np.full(4, 5.), 1.), np.array([[0, 1, 2], [1, 0, 3]]))
+    assert solid.status().name == 'NoError'
+    assert open_edge_count(solid_triangles(solid)) == 0

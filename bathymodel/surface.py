@@ -5,7 +5,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.spatial import Delaunay, KDTree
+from scipy.spatial import Delaunay, KDTree, QhullError
 
 from .config import EDGE_FACTOR, MAX_DIM_MM, InputError
 
@@ -75,53 +75,63 @@ def thin_points(pts, cell_mm, log=print):
     return ModelPoints(pts.xn[keep], pts.yn[keep], pts.zn[keep], pts.scale)
 
 
-def triangulate(pts, nom_ft=None, coord_unit="ft", is_merge=False,
-                edge_factor=EDGE_FACTOR, log=print):
-    """Delaunay mesh with over-long triangles removed. Returns (N,3) vertex indices."""
-    xn, yn, scale = pts.xn, pts.yn, pts.scale
-    xy = np.column_stack([xn, yn])
-    log(f"Triangulating {len(xn):,} points ...")
-    tri_obj = Delaunay(xy)
+def _edge_lengths(xy, simplices):
+    """(N,3) edge lengths of each triangle."""
+    corners = xy[simplices]
+    return np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2)
 
-    s   = tri_obj.simplices
-    tp0, tp1, tp2 = xy[s[:, 0]], xy[s[:, 1]], xy[s[:, 2]]
-    e01 = np.linalg.norm(tp1 - tp0, axis=1)
-    e12 = np.linalg.norm(tp2 - tp1, axis=1)
-    e20 = np.linalg.norm(tp0 - tp2, axis=1)
 
-    # Bimodal edge-length detection.
-    # Two cases handled:
-    #   1. Track-line surveys (>10% long edges) — always detected, single or merged.
-    #   2. Mixed-resolution merges (0.3% long edges) — only for a multi-file
-    #      merge. Single-file surveys have boundary-spanning Delaunay triangles
-    #      that easily exceed 0.3% and would incorrectly raise nom_mm, causing
-    #      the edge filter to let through boundary artifacts.
-    all_edges = np.concatenate([e01, e12, e20])
-    med       = np.median(all_edges)
-    short_    = all_edges[all_edges <= 2 * med]
-    long_     = all_edges[all_edges >  2 * med]
-    long_frac = len(long_) / max(len(all_edges), 1)
-    if long_frac > 0.1:
-        nom_mm = float(np.median(long_))
-        log(f"  Track-line survey detected — using cross-track spacing: {nom_mm:.2f}mm")
-        log(f"  (along-track: {np.median(short_):.2f}mm, cross-track: {nom_mm:.2f}mm)")
-    elif is_merge and long_frac > 0.003 and len(long_) > 50:
-        # Mixed-resolution merge: a secondary coarser survey is present.
-        # Use the median of the longer edges so those triangles aren't filtered.
-        nom_mm = float(np.median(long_))
-        log(f"  Mixed-resolution data detected — coarser spacing: {nom_mm:.2f}mm "
-            f"({long_frac:.1%} of edges)")
+def _spacing_from_edges(edges):
+    """
+    Typical spacing between points, given every triangle edge length.
+    Returns (spacing, along_track). along_track is None unless the points lie on
+    track lines, when spacing is the distance between lines.
+    """
+    med   = float(np.median(edges))
+    long_ = edges > 2 * med
+    if long_.mean() > 0.1:
+        return float(np.median(edges[long_])), float(np.median(edges[~long_]))
+    return med, None
+
+
+def survey_spacing(x, y):
+    """Typical spacing between a survey's points, or between its track lines."""
+    xy = np.column_stack([x - x.min(), y - y.min()])
+    if len(xy) < 3:
+        return 0.0
+    try:
+        simplices = Delaunay(xy).simplices
+    except QhullError:   # all points on one line
+        return estimate_spacing(xy)
+    return _spacing_from_edges(_edge_lengths(xy, simplices).ravel())[0]
+
+
+def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, log=print):
+    """
+    Delaunay mesh with over-long triangles removed. Returns (N,3) vertex indices.
+
+    spacing : point spacing in survey units, if known. A merge must give it:
+              the combined triangles cannot tell a coarse survey from the gaps
+              between surveys. Estimated from the triangles otherwise.
+    """
+    xy = np.column_stack([pts.xn, pts.yn])
+    log(f"Triangulating {len(xy):,} points ...")
+    s     = Delaunay(xy).simplices
+    edges = _edge_lengths(xy, s)
+
+    if spacing is not None:
+        nom_mm = spacing * pts.scale
+        log(f"  Coarsest survey spacing: {nom_mm:.2f}mm")
     else:
-        nom_mm = float(med)
+        nom_mm, along_track = _spacing_from_edges(edges.ravel())
+        if along_track is not None:
+            log(f"  Track-line survey detected — using cross-track spacing: {nom_mm:.2f}mm")
+            log(f"  (along-track: {along_track:.2f}mm, cross-track: {nom_mm:.2f}mm)")
     if nom_ft is not None:
-        nom_mm = max(nom_mm, nom_ft * scale)
-    elif is_merge and coord_unit == "ft" and nom_mm < 0.5 and len(long_) > 0:
-        log(f"  ⚠  Nominal spacing not set — edge filter using {nom_mm:.2f}mm. "
-            f"If merged surveys have different grid spacings, set Nominal Grid "
-            f"Spacing to the coarser survey's value to prevent data loss.")
+        nom_mm = max(nom_mm, nom_ft * pts.scale)
     max_edge = edge_factor * nom_mm
 
-    good = s[np.maximum(np.maximum(e01, e12), e20) <= max_edge]
+    good = s[edges.max(axis=1) <= max_edge]
     log(f"  {len(s):,} → {len(good):,} triangles after filter")
     if not len(good):
         raise InputError("The edge filter removed every triangle. "

@@ -69,12 +69,16 @@ def build_solid(pts, good):
 
     The base is a flat copy of the surface triangles and each open edge gets a
     wall, so every face meets its neighbours exactly and the result is closed.
+    good must be wound consistently, as Delaunay triangles are.
     """
     m3 = manifold3d()
     a, b, c = (np.column_stack([pts.xn, pts.yn])[good[:, k]] for k in range(3))
     twice_area = ((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
                   - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
-    good = np.where(twice_area[:, None] < 0, good[:, [0, 2, 1]], good)
+    # Judge the surface as a whole: rounding gives slivers a meaningless sign, and
+    # turning one on its own would break it away from its neighbours
+    if twice_area.sum() < 0:
+        good = good[:, [0, 2, 1]]
 
     top, open_edges = _edge_topology(good)
     n_verts = top.max() + 1

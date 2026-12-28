@@ -24,6 +24,7 @@ class Survey:
     z_is: Optional[str] = None         # "depth" (positive down) or "elevation" (positive up)
     lonlat: bool = False               # x, y are longitude and latitude in degrees
     crs: Optional[str] = None          # coordinate system, when the file names one
+    spacing: Optional[float] = None    # coarsest point spacing; set when surveys are merged
 
     def __len__(self):
         return len(self.x)

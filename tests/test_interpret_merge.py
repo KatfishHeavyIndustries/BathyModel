@@ -283,3 +283,35 @@ def test_command_line_options(tmp_path, capsys):
     cli_main([src, '', out, '15', '--units', 'm', '--z-values', 'elevation'])
     text = capsys.readouterr().out
     assert 'metres (as set)' in text and 'Elevation -' not in text
+
+
+def test_merging_fine_and_coarse_grids_keeps_the_gaps_open(tmp_path, monkeypatch):
+    """
+    A 3 ft harbour survey with ten slips in it, beside a 15 ft pier survey. As
+    with the real Pier 45 and harbour, the slips must not be filled with seabed.
+    """
+    from bathymodel import pipeline
+
+    def survey(name, step, x0, x1, slips=()):
+        x, y = (v.ravel() for v in np.meshgrid(np.arange(x0, x1 + 1, step), np.arange(0, 601, step)))
+        keep = np.ones(len(x), bool)
+        for left in slips:
+            keep &= ~((x > left) & (x < left + 80) & (y > 100))
+        z = 20 + 5 * np.sin(x / 90) + y / 100
+        path = str(tmp_path / name)
+        np.savetxt(path, np.column_stack([x + 6e6, y + 2.12e6, z])[keep], fmt='%.3f')
+        return path
+    files = [survey('pier.xyz', 15., 1815, 2115), survey('harbour.xyz', 3., 0, 1800, range(60, 1700, 170))]
+    seen, original = {}, pipeline.triangulate
+
+    def spy(pts, *args, **kwargs):
+        seen['pts'], seen['good'] = pts, original(pts, *args, **kwargs)
+        return seen['good']
+    monkeypatch.setattr(pipeline, 'triangulate', spy)
+    pipeline.run_merged(files, '', str(tmp_path / 'o.stl'), Settings(), log=quiet)
+
+    p, g = seen['pts'], seen['good']
+    x, y = p.xn[g] / p.scale, p.yn[g] / p.scale
+    area = np.abs((x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0])
+                  - (x[:, 2] - x[:, 0]) * (y[:, 1] - y[:, 0])).sum() / 2
+    assert area == pytest.approx(2115 * 600 - 10 * 80 * 500, rel=.05)

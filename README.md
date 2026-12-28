@@ -404,18 +404,15 @@ Auto-thinning: spacing 0.312mm < 1.0mm — thinning to 1.0mm grid (shoal bias)
 ### Mixed-resolution merges
 
 When merging surveys with different point spacings (e.g. a 15 ft facility survey
-with a 3 ft MBES survey), BathyModel detects the bimodal edge distribution and
-raises the edge filter floor to the coarser survey's spacing, preventing the
-finer survey from dominating the filter and cutting the coarser survey's
-triangles. This is logged when detected:
+with a 3 ft MBES survey), each file's own spacing is measured first. The edge
+filter then uses the coarsest, so no survey loses its triangles and piers and
+gaps stay open:
 
 ```
-  Mixed-resolution data detected — coarser spacing: 1.15mm (0.5% of edges)
+  Coarsest survey spacing: 1.15mm
 ```
 
-If you see unexpected holes in a merged model, check that the Nominal Grid
-Spacing field is set to the coarser survey's value, or leave it blank for
-auto-detection.
+If you see unexpected holes in a merged model, increase Edge Filter.
 
 ---
 
@@ -603,12 +600,8 @@ BathyModel uses the cross-track spacing for the edge filter in this case:
   (along-track: 0.38mm, cross-track: 4.21mm)
 ```
 
-**Mixed-resolution data detected** — shown when a merged dataset contains a
-secondary survey with a coarser point spacing:
-
-```
-  Mixed-resolution data detected — coarser spacing: 1.15mm (0.5% of edges)
-```
+**Coarsest survey spacing** — shown for merged files. The edge filter is based on
+this, so the least detailed survey keeps its triangles.
 
 **GeoTIFF log example:**
 

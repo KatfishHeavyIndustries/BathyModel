@@ -58,8 +58,7 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
         log("  Pre-thinned merge — skipping auto-thinning")
     else:
         pts = thin_points(pts, settings.cell_mm, log=log)
-    good = triangulate(pts, settings.nom_ft, survey.coord_unit, is_merge,
-                       settings.edge_factor, log=log)
+    good = triangulate(pts, settings.nom_ft, survey.spacing, settings.edge_factor, log=log)
 
     # ── Solid ─────────────────────────────────────────────────────────────────
     log("Building solid ...")

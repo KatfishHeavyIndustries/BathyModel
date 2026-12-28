@@ -29,8 +29,8 @@ _Z_VALUES = {'Auto': 'auto', 'Depths': 'depth', 'Elevations': 'elevation'}
 
 
 def label_from_stem(stem):
-    m = re.search(r'(Pier\s*\d+)', stem, re.IGNORECASE)
-    return m.group(1) if m else ''
+    m = re.search(r'Pier[\s_-]*\d+', stem, re.IGNORECASE)
+    return re.sub(r'[\s_-]+', ' ', m.group()) if m else ''
 
 
 def _append_history(entry: dict):

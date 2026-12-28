@@ -12,7 +12,7 @@ from scipy.spatial import KDTree
 from .config import CELL_MM, MAX_DIM_MM, InputError
 from .interpret import convert_unit, interpret
 from .readers import load_survey
-from .surface import estimate_spacing, highest_per_cell
+from .surface import estimate_spacing, highest_per_cell, survey_spacing
 from .survey import project_lonlat
 
 _COVER_FACTOR = 1.5   # a survey covers ground within this × its point spacing
@@ -192,6 +192,7 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
     merged = replace(surveys[0],
                      x=np.concatenate([s.x for s in kept]),
                      y=np.concatenate([s.y for s in kept]),
-                     z=np.concatenate([s.z for s in kept]))
+                     z=np.concatenate([s.z for s in kept]),
+                     spacing=max(survey_spacing(s.x, s.y) for s in thinned))
     log(f"  Combined: {len(merged):,} points\n")
     return merged
