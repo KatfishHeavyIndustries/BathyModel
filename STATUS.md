@@ -1,7 +1,7 @@
 # Status
 
-Updated with every commit, newest entry first. Testing is on Linux with five real
-San Francisco pier and harbour surveys, real NOAA files and made-up data.
+Updated with every commit, newest entry first. Testing is on Linux with real San
+Francisco pier, harbour and channel surveys, real NOAA files and made-up data.
 **Nothing has been tested on Windows, with a real VR BAG, in a slicer, or in
 print.**
 
@@ -16,6 +16,20 @@ print.**
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## Channel line survey test (2026-12-28)
+
+**Changed:** nothing in the code.
+
+**Ran:** `SF_05_ICR_20251125_CS.xyz`, 3,390 points 15 ft apart on 59 lines about
+180 ft apart.
+- Alone, in 5 tiles, merged with Pier 27, in the window and in the packaged Linux
+  app: all worked. Every model mesh checked was watertight.
+- 98% of points are between 0.3 ft deeper and 0.9 ft shallower than surveyed.
+- Between lines the surface is interpolated, not measured.
+
+**Known:** at the default Edge Filter of 3.0, part of the unsurveyed notch where
+the two branches meet is filled in. 1.5 opens most of it without making holes.
 
 ## Fixes from real pier surveys (2026-12-28)
 
