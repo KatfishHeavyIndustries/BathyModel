@@ -59,6 +59,7 @@ vertical exaggeration makes relief visible at print scale.
 - **Shoals are kept** — thinning and Max Resolution always keep the shallowest point.
 - **Tiles that fit together** — pins and matching sockets with clearance, placed only where there is room.
 - **BAG and GeoTIFF** — VR BAGs load at full resolution, BAG positions are exact, and units are read from the file.
+- **NetCDF** (`.nc`) — depth and elevation grids such as EMODnet and GEBCO.
 - **Merging** — feet and metres, and different coordinate systems, are converted to match.
 - **Units, Z Values and Edge Filter** — new settings for when the automatic guess is wrong.
 
@@ -127,7 +128,7 @@ python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values dept
 
 1. Launch `BathyModel.exe`
 2. Click **Browse…** next to *.XYZ File(s) Location* and select your survey file
-   — `.xyz`, `.txt`, `.pdf`, `.bag`, and `.tif`/`.tiff` are all accepted
+   — `.xyz`, `.txt`, `.pdf`, `.bag`, `.tif`/`.tiff` and `.nc` are all accepted
 3. The Label and STL output path auto-fill from the filename
 4. Adjust parameters if needed (defaults work well for 15 ft grid files)
 5. Click **Generate STL ▶**
@@ -301,6 +302,28 @@ merge files in different coordinate systems.
 The Nominal Grid Spacing field is cleared automatically when a `.tif` or
 `.tiff` file is selected.
 
+### NetCDF  (`.nc` / `.nc4`)
+
+Used for regional and world grids such as EMODnet and GEBCO. Both the older
+NetCDF-3 and the newer NetCDF-4 formats are read.
+
+```
+⚑  NetCDF detected — 7285×5120 grid
+✓  4,230,497 valid cells loaded
+```
+
+The file must hold a grid of depths or elevations with a list of X and Y (or
+longitude and latitude) values along its sides. If it holds several grids, the
+main one is used and the log names the others. Large files and **Max Resolution**
+work as they do for GeoTIFF.
+
+**Check which way up it is.** Some files label depths as heights, which turns
+channels into ridges. When values run both above and below zero, the log shows a
+warning. If the model is upside down, set **Z Values** to Depths and run it again.
+
+**Not supported:** curved grids, lists of separate points, and grids that change
+over time.
+
 ---
 
 ## Using the GUI
@@ -308,14 +331,14 @@ The Nominal Grid Spacing field is cleared automatically when a `.tif` or
 ### Input section
 
 **.XYZ File(s) Location** — browse to one or more survey files. Accepts
-`.xyz`, `.txt`, `.pdf`, `.bag`, `.tif`, and `.tiff`. Multi-select is
+`.xyz`, `.txt`, `.pdf`, `.bag`, `.tif`, `.tiff`, and `.nc`. Multi-select is
 supported for batch or merge processing.
 
 **Nominal Grid Spacing** — the survey's point spacing in the file's
 coordinate units (feet for State Plane surveys, metres for UTM/BAG/GeoTIFF).
 Leave at 15 for standard 15×15 ft Shoal Bias files. Leave blank to
 auto-estimate from the data. Cleared automatically for NOAA `.txt`, `.pdf`,
-`.bag`, `.tif`, and `.tiff` files. Used to set the maximum triangle edge
+`.bag`, `.tif`, `.tiff`, and `.nc` files. Used to set the maximum triangle edge
 length filter; too small causes holes at survey boundaries, too large allows
 phantom triangles spanning gaps.
 
@@ -334,7 +357,7 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 | Z-Height Exaggeration | 3.0 | Vertical scale multiplier. Increase for very flat surveys. |
 | Base Padding Thickness (mm) | 5.0 | Thickness of the flat base below the deepest point. |
 | Edge Filter | 3.0 | Longest triangle edge allowed, as a multiple of point spacing. See [Edge filter](#edge-filter). |
-| Max Resolution (m) | blank | Cap point density for large BAG/GeoTIFF files. Blank = full resolution. Recommend 4–8 for very large VR BAGs. |
+| Max Resolution (m) | blank | Cap point density for large BAG/GeoTIFF/NetCDF files. Blank = full resolution. Recommend 4–8 for very large VR BAGs. |
 
 **Presets** — the Preset row lets you save the current parameter values under
 a name and reload them in future sessions. Save prompts for a name; Delete
@@ -352,7 +375,7 @@ filter, recess depth, font size, and spacing — not label text, which is survey
 
 ### Tiling section
 
-Appears automatically when a BAG or GeoTIFF is selected, or when Merge mode
+Appears automatically when a BAG, GeoTIFF or NetCDF is selected, or when Merge mode
 is active. See [Multi-Part Print Tiling](#multi-part-print-tiling) for details.
 
 ### Output section
@@ -520,7 +543,7 @@ Loading <2-file merge> ...
 
 For surveys whose model footprint exceeds the print bed size, BathyModel can
 automatically split the output into interlocking tiles. The Tiling section
-appears in the GUI when a BAG or GeoTIFF is selected, and whenever Merge mode
+appears in the GUI when a BAG, GeoTIFF or NetCDF is selected, and whenever Merge mode
 is active (the primary use case is bay-wide BAG merges).
 
 ### How it works

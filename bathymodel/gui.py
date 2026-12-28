@@ -359,12 +359,13 @@ def launch_gui():
                 title="Select XYZ survey file(s)",
                 initialdir=xyz_dir,
                 filetypes=[
-                    ("Survey files",      "*.xyz *.txt *.pdf *.bag *.tif *.tiff"),
+                    ("Survey files",      "*.xyz *.txt *.pdf *.bag *.tif *.tiff *.nc *.nc4"),
                     ("XYZ files",         "*.xyz"),
                     ("NOAA TXT files",    "*.txt"),
                     ("NOAA GeoImage PDF", "*.pdf"),
                     ("BAG files",         "*.bag"),
                     ("GeoTIFF files",     "*.tif *.tiff"),
+                    ("NetCDF files",      "*.nc *.nc4"),
                     ("All files",         "*.*"),
                 ]
             )
@@ -375,7 +376,8 @@ def launch_gui():
             self._units_var.set("Auto")
             self._z_var.set("Auto")
             # These formats are metric, so a spacing in feet would be wrong
-            if any(p.lower().endswith(('.txt', '.pdf', '.bag', '.tif', '.tiff')) for p in paths):
+            if any(p.lower().endswith(('.txt', '.pdf', '.bag', '.tif', '.tiff',
+                                       '.nc', '.nc4')) for p in paths):
                 self.spacing_var.set("")
             stl_dir = get_data_dir('STL Files')
             os.makedirs(stl_dir, exist_ok=True)
@@ -389,7 +391,7 @@ def launch_gui():
                 self._merge_frame.grid_remove()
                 self._set_batch_mode(False)
                 # Show tiling section for large-format types
-                if path.lower().endswith(('.bag', '.tif', '.tiff')):
+                if path.lower().endswith(('.bag', '.tif', '.tiff', '.nc', '.nc4')):
                     self._tiling_frame.grid()
                 else:
                     self._tiling_frame.grid_remove()

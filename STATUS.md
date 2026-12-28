@@ -14,10 +14,36 @@ print.**
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
 | Channels only a few mm wide on the model print too shallow, because the shallowest point in each 1 mm square is kept | Not planned yet |
 | In a merge, the coarsest survey sets the edge filter for all of them. Merged with H13541 (230 m spacing), gaps in a detailed survey can be filled in | Not planned yet |
+| A NetCDF or GeoTIFF that labels depths as heights cannot be corrected in a merge, only on its own with Z Values | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## NetCDF files (2026-12-28)
+
+**Added**
+- `.nc` and `.nc4` depth and elevation grids, NetCDF versions 3 and 4, in the window
+  and on the command line. No new libraries are needed.
+- The log warns when a NetCDF holds values both above and below zero, as its label
+  may be wrong.
+
+**Fixed**
+- Z Values was applied after a large GeoTIFF was reduced, so correcting the
+  direction kept the deepest value in each block instead of the shallowest.
+
+**Ran**
+- `1850_ems_e3.nc` (EMODnet, 7,285 x 5,120, 16.9 million values): every value and
+  position matches GDAL. 7 seconds, 0.8 GB, watertight, outline area within 1%.
+- **This file is mislabelled.** It says heights, but its channels are positive, so
+  they come out as ridges on Auto. With Z Values on Depths it is the right way up.
+- Also watertight in 2 tiles, at 50 m Max Resolution, in the window and in the
+  packaged Linux app.
+- Test suite: 204 of 204 passed on Python 3.12 and 3.13. It includes files written
+  by GDAL in four NetCDF variants.
+- The real GeoTIFFs were run again after the shared code moved: still match GDAL.
+
+**Not tested:** real NetCDF files from any other source, such as GEBCO.
 
 ## Offshore San Francisco GeoTIFF, a real large file (2026-12-28)
 

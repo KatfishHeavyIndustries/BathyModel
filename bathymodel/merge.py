@@ -173,7 +173,8 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
     names   = [os.path.basename(f) for f in file_list]
     surveys = []
     for i, fpath in enumerate(file_list):
-        s = load_survey(fpath, log=log, min_resolution_m=settings.min_resolution_m)
+        s = load_survey(fpath, log=log, min_resolution_m=settings.min_resolution_m,
+                        z_values=settings.z_values, merging=True)
         s = interpret(s, settings.units, settings.z_values, merging=True, log=log)
         surveys.append(s)
         log(f"  [{i+1}] {names[i]}  ({len(s):,} pts)")

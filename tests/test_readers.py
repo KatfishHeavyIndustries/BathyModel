@@ -260,10 +260,10 @@ def test_geotiff_that_names_its_values_and_units(tmp_path):
 
 
 def test_large_geotiff_read_in_strips_is_complete(tmp_path, backend, monkeypatch):
-    from bathymodel.readers import geotiff
+    from bathymodel.readers import grid
     src = write_tif(tmp_path / 'a.tif', seabed(), 2., (5e5, 4.1e6))
     whole = load_survey(src), load_survey(src, min_resolution_m=6)
-    monkeypatch.setattr(geotiff, '_STRIP_CELLS', 100)
+    monkeypatch.setattr(grid, '_STRIP_CELLS', 100)
     for before, after in zip(whole, (load_survey(src), load_survey(src, min_resolution_m=6))):
         assert np.array_equal(before.z, after.z) and np.array_equal(before.y, after.y)
 
@@ -313,11 +313,11 @@ def test_files_that_are_not_surveys_are_explained(tmp_path, name, text, message)
 
 
 def test_large_geotiff_is_reduced_and_keeps_shoals(tmp_path, backend, monkeypatch):
-    from bathymodel.readers import geotiff
+    from bathymodel.readers import grid
     z, log = seabed(300, 250), []
     z[123, 77] = -2.
     src = write_tif(tmp_path / 'a.tif', z, 2., (5e5, 4.1e6))
-    monkeypatch.setattr(geotiff, '_MAX_CELLS', 5000)
+    monkeypatch.setattr(grid, '_MAX_CELLS', 5000)
     s = load_survey(src, log=log.append)
     assert len(s) <= 5200 and s.z.max() == -2
     assert any('Large grid' in line for line in log)
@@ -335,3 +335,169 @@ def test_old_bag_coordinate_system(datum, zone, want):
         f'<datum><code>{datum}</code></datum><zone>{zone}</zone></referenceSystemInfo>'
         '<referenceSystemInfo><datum><code>NAVD88</code></datum></referenceSystemInfo></m>')
     assert _coordinate_system(root) == want
+
+
+@pytest.mark.parametrize('setting, merging, want', [
+    ('elevation', False, 24), ('elevation', True, 24), ('depth', False, 10), ('auto', False, 10)])
+def test_z_setting_decides_what_is_shallowest_in_a_block(tmp_path, backend, setting, merging, want):
+    """Reducing first and applying the setting afterwards kept the deepest value."""
+    z = np.full((10, 10), 10.)
+    z[2, 3] = 24
+    src = write_tif(tmp_path / 'a.tif', z, 2., (5e5, 4.1e6))
+    s = load_survey(src, min_resolution_m=20, z_values=setting, merging=merging)
+    assert s.z.tolist() == [want]
+
+
+# ── NetCDF ────────────────────────────────────────────────────────────────────
+
+def write_nc(path, version, z, x, y, name='elevation', attrs=None, x_attrs=None, y_attrs=None,
+             dims=('y', 'x'), extra=None, mapping=None):
+    """extra: {name: array} of further grids. mapping: attributes of a 'crs' variable."""
+    attrs   = dict(attrs or {}, **({'grid_mapping': 'crs'} if mapping else {}))
+    grids   = {name: (z, attrs), **{k: (v, {}) for k, v in (extra or {}).items()}}
+    x_attrs = {'units': 'm', 'standard_name': 'projection_x_coordinate'} if x_attrs is None else x_attrs
+    y_attrs = {'units': 'm', 'standard_name': 'projection_y_coordinate'} if y_attrs is None else y_attrs
+    axes    = {'x': (np.asarray(x, 'f8'), x_attrs), 'y': (np.asarray(y, 'f8'), y_attrs)}
+    if version == 4:
+        import h5py
+        with h5py.File(path, 'w') as f:
+            for k, (v, a) in axes.items():
+                f[k] = v
+                f[k].make_scale(k)
+                f[k].attrs.update({n: np.bytes_(t) for n, t in a.items()})
+            for k, (v, a) in grids.items():
+                d = f.create_dataset(k, data=v, chunks=True, compression='gzip')
+                for n, dim in enumerate(dims):
+                    d.dims[n].attach_scale(f[dim])
+                d.attrs.update({n: np.bytes_(t) if isinstance(t, str) else np.array([t], v.dtype)
+                                if n.startswith('_') else t for n, t in a.items()})
+            if mapping:
+                f['crs'] = 0
+                f['crs'].attrs.update({n: np.bytes_(t) for n, t in mapping.items()})
+    else:
+        from scipy.io import netcdf_file
+        with netcdf_file(path, 'w', version=version) as f:
+            for k, (v, a) in {**axes}.items():
+                f.createDimension(k, len(v))
+                d = f.createVariable(k, 'f8', (k,))
+                d[:] = v
+                for n, t in a.items():
+                    setattr(d, n, t)
+            for k, (v, a) in grids.items():
+                d = f.createVariable(k, v.dtype.str[1:], dims)
+                d[:] = v
+                for n, t in a.items():
+                    setattr(d, n, t)
+            if mapping:
+                d = f.createVariable('crs', 'i4', ())
+                for n, t in mapping.items():
+                    setattr(d, n, t)
+    return str(path)
+
+
+X, Y = 5e5 + np.arange(25) * 2., 4.1e6 + np.arange(30) * 3.
+LON  = {'units': 'degrees_east', 'standard_name': 'longitude'}
+LAT  = {'units': 'degrees_north', 'standard_name': 'latitude'}
+versions = pytest.mark.parametrize('version', [1, 2, 4])
+
+
+@versions
+@pytest.mark.parametrize('dims', [('y', 'x'), ('x', 'y')])
+@pytest.mark.parametrize('north_first', [True, False])
+def test_netcdf_positions(tmp_path, version, dims, north_first):
+    y = Y[::-1] if north_first else Y
+    z = seabed().astype('f4')
+    s = load_survey(write_nc(tmp_path / 'a.nc', version, z if dims[0] == 'y' else z.T, X, y, dims=dims,
+                             mapping={'epsg_code': 'EPSG:26910'}))
+    assert s.crs == 'EPSG:26910' and s.coord_unit == 'm' and s.z_is == 'elevation' and not s.lonlat
+    j, i = np.nonzero(np.isfinite(z))
+    assert np.array_equal(s.x, X[i]) and np.array_equal(s.y, y[j]) and np.array_equal(s.z, z[j, i])
+
+
+@versions
+def test_netcdf_packed_integers_and_missing_cells(tmp_path, version):
+    z = np.full((30, 25), -205, 'i2')
+    z[0, 0], z[1, 1] = -32767, -999      # the format's own default, then a named value
+    named = write_nc(tmp_path / 'a.nc', version, z, X, Y, attrs={
+        '_FillValue': np.int16(-999), 'scale_factor': 0.1, 'add_offset': 1.0})
+    s = load_survey(named)
+    assert len(s) == 749 and s.z.max() == pytest.approx(-19.5)
+    assert len(load_survey(write_nc(tmp_path / 'b.nc', version, z, X, Y))) == 749
+
+
+@versions
+def test_netcdf_lonlat_from_0_to_360_and_uneven_rows(tmp_path, version):
+    lon, lat = 237.5 + np.arange(25) * 1e-4, 37.7 + np.cumsum(np.linspace(1e-4, 2e-4, 30))
+    s = load_survey(write_nc(tmp_path / 'a.nc', version, seabed(), lon, lat, x_attrs=LON, y_attrs=LAT))
+    assert s.lonlat and s.coord_unit == 'm'
+    assert np.unique(s.x) == pytest.approx(lon - 360) and np.array_equal(np.unique(s.y), lat)
+
+
+@pytest.mark.parametrize('name, attrs, sign, want', [
+    ('elevation', {}, -1, 'elevation'), ('z', {}, -1, 'elevation'), ('z', {}, 1, None),
+    ('depth', {}, 1, 'depth'), ('depth', {}, -1, 'elevation'),    # a name is only a hint
+    ('depth', {'positive': 'up'}, -1, 'elevation'), ('z', {'positive': 'down'}, 1, 'depth'),
+    ('h', {'standard_name': 'sea_floor_depth_below_geoid'}, 1, 'depth'), ('elevation', {}, 1, None)])
+def test_netcdf_direction(tmp_path, name, attrs, sign, want):
+    s = load_survey(write_nc(tmp_path / 'a.nc', 4, -sign * seabed(), X, Y, name=name, attrs=attrs))
+    assert s.z_is == want
+
+
+def test_mislabelled_netcdf_is_flagged_and_can_be_turned_over(tmp_path):
+    """As in the real 1850 Ems file: channels are positive in a grid labelled as heights."""
+    from bathymodel.config import Settings
+    from bathymodel.pipeline import run
+    z = np.full((60, 60), -1.)
+    z[:, 28:32] = 20.
+    z[30, 30] = 5.             # a shoal in the channel
+    at = np.arange(60)
+    src, log = write_nc(tmp_path / 'a.nc', 4, z, 5e5 + at, 4.1e6 + at), []
+    s = load_survey(src, log=log.append)
+    assert s.z_is == 'elevation' and any('set Z Values to Depths' in line for line in log)
+    quiet = []
+    s = load_survey(src, log=quiet.append, min_resolution_m=4, z_values='depth')
+    assert not any('mislabelled' in line for line in quiet)
+    assert s.z_is == 'depth' and 5. in s.z       # reduced to the shallowest, not the deepest
+    run(src, '', str(tmp_path / 'a.stl'), Settings(z_values='depth'), log=lambda _: None)
+
+
+def test_netcdf_picks_the_main_grid(tmp_path):
+    z = seabed()
+    src = write_nc(tmp_path / 'a.nc', 4, z, X, Y, extra={
+        'elevation_max': z + 1, 'a_depth_flag': z * 0, 'interpolation_flag': z * 0, 'temperature': z * 0})
+    assert load_survey(src).z.max() == z.max()
+
+
+def test_unusable_netcdf_is_explained(tmp_path):
+    from bathymodel.config import InputError
+    src = write_nc(tmp_path / 'a.nc', 4, seabed(), X, Y, name='temperature')
+    with pytest.raises(InputError, match='It contains: temperature, x, y'):
+        load_survey(src)
+    for text, message in ((b'G21 G90\nG0 X0 Y0\n', 'CNC'), (b'CDF\x05' + bytes(40), 'CDF-5')):
+        (tmp_path / 'b.nc').write_bytes(text)
+        with pytest.raises(InputError, match=message):
+            load_survey(str(tmp_path / 'b.nc'))
+
+
+@pytest.mark.parametrize('kind', ['NC', 'NC2', 'NC4', 'NC4C'])
+def test_netcdf_written_by_gdal(tmp_path, kind):
+    """An independent writer, checked against an independent reader."""
+    rasterio = pytest.importorskip('rasterio')
+    with rasterio.Env() as env:
+        if 'netCDF' not in env.drivers():
+            pytest.skip('GDAL was built without NetCDF')
+    z, path = seabed().astype('f4'), str(tmp_path / 'a.nc')
+    z[3, 4] = -9999
+    tif = str(tmp_path / 'a.tif')
+    with rasterio.open(tif, 'w', driver='GTiff', width=25, height=30, count=1, dtype='float32',
+                       nodata=-9999, crs='EPSG:26910',
+                       transform=rasterio.Affine(2, 0, 5e5, 0, -2, 4.1e6)) as f:
+        f.write(z, 1)
+    from rasterio.shutil import copy
+    copy(tif, path, driver='netCDF', FORMAT=kind)
+    s = load_survey(path)
+    assert len(s) == 749 and s.coord_unit == 'm' and s.z_is == 'elevation'
+    assert (s.x.min(), s.y.max()) == (5e5 + 1, 4.1e6 - 1)
+    assert rasterio.crs.CRS.from_string(s.crs).to_epsg() == 26910
+    row, col = np.rint((4.1e6 - 1 - s.y) / 2).astype(int), np.rint((s.x - 5e5 - 1) / 2).astype(int)
+    assert np.array_equal(s.z, z[row, col].astype(float))
