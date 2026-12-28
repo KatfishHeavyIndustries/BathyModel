@@ -321,3 +321,17 @@ def test_large_geotiff_is_reduced_and_keeps_shoals(tmp_path, backend, monkeypatc
     s = load_survey(src, log=log.append)
     assert len(s) <= 5200 and s.z.max() == -2
     assert any('Large grid' in line for line in log)
+
+
+@pytest.mark.parametrize('datum, zone, want', [
+    ('NAD83', '10', 'EPSG:26910'), ('WGS84', '10', 'EPSG:32610'), ('WGS84', '-33', 'EPSG:32733'),
+    ('NAD27', '10', None), ('NAD83', '', None)])
+def test_old_bag_coordinate_system(datum, zone, want):
+    """As in the real CA1B22 file (BAG 1.4), where only the zone, datum and "UTM" are given."""
+    from xml.etree import ElementTree
+    from bathymodel.readers.bag import _coordinate_system
+    root = ElementTree.fromstring(
+        '<m><referenceSystemInfo><projection><code>UTM</code></projection>'
+        f'<datum><code>{datum}</code></datum><zone>{zone}</zone></referenceSystemInfo>'
+        '<referenceSystemInfo><datum><code>NAVD88</code></datum></referenceSystemInfo></m>')
+    assert _coordinate_system(root) == want

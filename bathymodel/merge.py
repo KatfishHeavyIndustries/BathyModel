@@ -15,7 +15,8 @@ from .readers import load_survey
 from .surface import estimate_spacing, highest_per_cell, survey_spacing
 from .survey import project_lonlat
 
-_COVER_FACTOR = 1.5   # a survey covers ground within this × its point spacing
+_COVER_FACTOR   = 1.5   # a survey covers ground within this × its point spacing
+_COARSER_FACTOR = 3.0   # beyond this ratio, one survey cannot overrule another between soundings
 
 
 def _gap(a, b):
@@ -132,10 +133,14 @@ def _shoalest_where_overlapping(surveys):
     Drop each point that lies below another survey's surface, so the shallowest
     survey wins wherever they overlap and each keeps its own resolution.
     Where two surveys agree exactly, the earlier file's points are kept.
+
+    A much coarser survey is only trusted at its own soundings: the surface
+    between them is a guess, and must not replace a detailed survey's data.
     """
     shared = np.array([s.bounds for s in surveys]).mean(axis=0)
     xy = [np.column_stack([s.x - shared[0], s.y - shared[2]]) for s in surveys]
     keep = [np.ones(len(s), dtype=bool) for s in surveys]
+    spacing = [estimate_spacing(p) if len(p) > 1 else 0.0 for p in xy]
     for j, other in enumerate(surveys):
         if len(other) < 4:
             continue
@@ -143,10 +148,12 @@ def _shoalest_where_overlapping(surveys):
         for i, s in enumerate(surveys):
             if i == j or max(_gap(s.bounds, other.bounds)) > 0:
                 continue
+            if spacing[j] > _COARSER_FACTOR * spacing[i]:
+                continue
             if surface is None:
                 surface = LinearNDInterpolator(xy[j], other.z)
                 tree    = KDTree(xy[j])
-                reach   = _COVER_FACTOR * estimate_spacing(xy[j])
+                reach   = _COVER_FACTOR * spacing[j]
             theirs  = surface(xy[i])   # NaN outside the other survey
             covered = np.isfinite(theirs) & (tree.query(xy[i])[0] <= reach)
             tie     = 1e-6 if j < i else -1e-6
@@ -172,7 +179,9 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
         log(f"  [{i+1}] {names[i]}  ({len(s):,} pts)")
     surveys = _to_common_coordinates(surveys, names, log)
 
-    ok, msg = check_coordinate_compatibility(surveys, log=log)
+    # Files that name their system cannot be mismatched, only far apart
+    named   = all(s.crs for s in surveys)
+    ok, msg = check_coordinate_compatibility(surveys, 50_000 if named else 5000, log=log)
     if ok:
         log("  Coordinate check: compatible")
     elif not confirm(msg):

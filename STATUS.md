@@ -13,10 +13,33 @@ print.**
 | Vertical datums are not checked when merging. A real NOAA BAG and GeoTIFF of the same water differ by 0.5 m, so the higher one hides the other | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
 | Channels only a few mm wide on the model print too shallow, because the shallowest point in each 1 mm square is kept | Not planned yet |
+| In a merge, the coarsest survey sets the edge filter for all of them. Merged with H13541 (230 m spacing), gaps in a detailed survey can be filled in | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## CA1B22 and NA1B15 BAGs, and real BAG merges (2026-12-28)
+
+**Fixed**
+- Older BAGs (version 1.4) name their coordinate system differently. It was
+  missed, so merging them with lat/lon files was refused.
+- A sparse survey hid a detailed one: merging CA1B22 with H13541 dropped 14,713 of
+  its 17,638 thinned points. Now only real soundings can win, and 14 are dropped.
+- Files that name the same coordinate system no longer trigger a "may be
+  incompatible" question unless they are over 50 km apart.
+
+**Ran**
+- Test suite: 162 of 162 passed on Python 3.12 and 3.13. The new tests fail on the
+  previous version.
+- `CA1B22_1m.bag` (2.6 million soundings, 4 s, 0.8 GB) and `NA1B15_1m.bag` (10.1
+  million, 14 s, 2.6 GB): every value and position matches GDAL. Watertight,
+  outline area within 0.1%. Also worked tiled and at 5 m Max Resolution.
+- Merged all three BAGs, CA1B22 with H13541, and all four: watertight. Where CA1B22
+  and H13541 overlap, depths agree to 0.13 m (median, 52 soundings).
+- CA1B22 with a pier `.xyz`: warned that the coordinates do not match, as it should.
+- The window: 2 BAGs as a batch, then a merge and a tiled merge.
+- Pier and harbour merges are unchanged. The packaged app was not rebuilt.
 
 ## CA1B09 BAG, and preparing for a large mosaic (2026-12-28)
 

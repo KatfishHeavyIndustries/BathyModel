@@ -461,8 +461,11 @@ where they overlap. NOAA BAG and BlueTopo GeoTIFF files often differ this way.
 ### Where surveys overlap
 
 The shallowest survey wins. A point is dropped if it lies below another survey's
-surface at that position, and each survey keeps its own resolution. This also
-means a detailed survey is hidden where a coarser one is shallower.
+surface at that position, and each survey keeps its own resolution.
+
+If one survey's points are more than three times farther apart than the other's,
+only its actual soundings can win, not the ground between them. A shallow
+sounding is still kept, but a sparse chart survey no longer hides a detailed one.
 
 ### Overlap warning
 

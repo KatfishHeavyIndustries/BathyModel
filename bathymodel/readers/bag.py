@@ -71,6 +71,14 @@ def _coordinate_system(root):
         name = _text(el, './/code')
         if re.match(r'(PROJ|GEOG|GEOD|COMPD|COMPOUND|BOUND)', name):
             return name
+        # BAG 1.4 and older: projection, datum and zone in separate elements
+        zone = _text(el, './/zone')
+        if name.upper() == 'UTM' and re.fullmatch(r'-?\d+', zone) and 1 <= abs(int(zone)) <= 60:
+            zone, datum = int(zone), _text(el, './/datum//code').upper().replace(' ', '')
+            if datum in ('NAD83', 'NAD1983') and 1 <= zone <= 23:
+                return f'EPSG:{26900 + zone}'
+            if datum in ('WGS84', 'WGS1984'):
+                return f'EPSG:{(32600 if zone > 0 else 32700) + abs(zone)}'
     return None
 
 

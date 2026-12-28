@@ -315,3 +315,35 @@ def test_merging_fine_and_coarse_grids_keeps_the_gaps_open(tmp_path, monkeypatch
     area = np.abs((x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0])
                   - (x[:, 2] - x[:, 0]) * (y[:, 1] - y[:, 0])).sum() / 2
     assert area == pytest.approx(2115 * 600 - 10 * 80 * 500, rel=.05)
+
+
+@pytest.mark.parametrize('crs, asked', [('EPSG:26910', False), (None, True)])
+def test_distance_is_only_questioned_when_the_system_is_unknown(monkeypatch, crs, asked):
+    """Surveys of one bay can be several km apart, as the real 2016 BAG files are."""
+    from bathymodel import merge
+    x, y = (v.ravel() * 5. for v in np.meshgrid(np.arange(20), np.arange(20)))
+    pair = {'a': Survey(x, y, -x, 'm', 'elevation', crs=crs),
+            'b': Survey(x + 8000, y, -x, 'm', 'elevation', crs=crs)}
+    monkeypatch.setattr(merge, 'load_survey', lambda path, **kwargs: pair[path])
+    questions = []
+    merge.merge_surveys(['a', 'b'], Settings(), log=quiet, confirm=lambda m: questions.append(m) or True)
+    assert bool(questions) is asked
+
+
+@pytest.mark.parametrize('order', [(0, 1), (1, 0)])
+def test_sparse_soundings_do_not_hide_a_detailed_survey(order):
+    """
+    As with the real CA1B22 BAG and H13541 chart soundings. The sparse survey is
+    shallower everywhere except at one sounding; its own points count, the
+    straight lines between them do not.
+    """
+    from bathymodel.merge import _shoalest_where_overlapping
+    fx, fy = (v.ravel() * 10. for v in np.meshgrid(np.arange(41), np.arange(41)))
+    cx, cy = (v.ravel() * 200. for v in np.meshgrid(np.arange(3), np.arange(3)))
+    cz = np.full(9, -19.)
+    cz[4] = -25.
+    pair = [Survey(fx, fy, np.full(len(fx), -20.), 'm'), Survey(cx, cy, cz, 'm')]
+    kept = _shoalest_where_overlapping([pair[k] for k in order])
+    fine, coarse = (kept[order.index(k)] for k in (0, 1))
+    assert len(fine) == len(fx)
+    assert len(coarse) == 8 and coarse.z.max() == -19
