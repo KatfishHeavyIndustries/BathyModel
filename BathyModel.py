@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BathyModel v1.1
+BathyModel v1.2
 Facility-scale bathymetric survey to 3D-printable STL converter.
 
 Copyright (C) 2026 Katfish Heavy Industries
@@ -30,10 +30,10 @@ Usage (GUI):
     python BathyModel.py
 
 Dependencies:
-    pip install numpy scipy pillow pypdf h5py
+    pip install numpy scipy pillow pypdf h5py rasterio
 """
 
-__version__ = "1.1"
+__version__ = "1.2"
 __author__  = "Katfish Heavy Industries"
 __license__ = "GPL-3.0"
 
@@ -46,8 +46,10 @@ __license__ = "GPL-3.0"
 import sys
 import os
 import re
+import json
 import struct
 import threading
+import datetime
 import numpy as np
 from scipy.spatial import Delaunay, KDTree
 from collections import defaultdict
@@ -97,6 +99,254 @@ def write_stl(tri_array, path):
         f.write(hdr)
         f.write(struct.pack('<I', n_tris))
         f.write(record.tobytes())
+
+
+def _hemisphere_tris(cx, cy, cz, radius, n=8, direction=None, pointing_up=True):
+    """
+    Return (N,3,3) float32 triangles for a hemisphere pin.
+    direction: unit vector the pin protrudes along. If None, uses Z axis
+               (pointing_up controls +Z or -Z).
+    """
+    if direction is None:
+        direction = np.array([0., 0., 1. if pointing_up else -1.])
+    else:
+        direction = np.array(direction, dtype=float)
+        direction = direction / np.linalg.norm(direction)
+
+    centre = np.array([cx, cy, cz], dtype=float)
+
+    # Build orthonormal basis around direction
+    ref = np.array([0., 0., 1.]) if abs(direction[2]) < 0.9 else np.array([1., 0., 0.])
+    u = np.cross(direction, ref); u /= np.linalg.norm(u)
+    v = np.cross(direction, u)
+
+    tris = []
+    for i in range(n):
+        a0 = 2 * np.pi * i / n
+        a1 = 2 * np.pi * (i + 1) / n
+        for j in range(n // 2):
+            p0 = np.pi / 2 * j       / (n // 2)
+            p1 = np.pi / 2 * (j + 1) / (n // 2)
+            def pt(a, p, _d=direction, _u=u, _v=v, _c=centre, _r=radius):
+                return _c + _r * (np.sin(p) * _d +
+                                  np.cos(p) * (np.cos(a) * _u + np.sin(a) * _v))
+            tris.append([pt(a0, p0), pt(a1, p0), pt(a1, p1)])
+            tris.append([pt(a0, p0), pt(a1, p1), pt(a0, p1)])
+    return np.array(tris, dtype=np.float32)
+
+
+def _clip_tri(tri, axis, value):
+    """
+    Clip one triangle against an axis-aligned plane (axis coord = value).
+    left  = coord <= value,  right = coord > value.
+    Returns (left_tris, right_tris, edge_segment_or_None).
+    Preserves original winding order in sub-triangles.
+    """
+    d = tri[:, axis] - value
+    # Treat on-plane vertices as left
+    d[np.abs(d) < 1e-6] = 0.0
+    is_right = d > 0
+
+    n_right = is_right.sum()
+    if n_right == 0:
+        return [tri.copy()], [], None
+    if n_right == 3:
+        return [], [tri.copy()], None
+
+    # Walk vertices in order, collect intersection points
+    left_seq, right_seq, edge_pts = [], [], []
+    for i in range(3):
+        j = (i + 1) % 3
+        v = tri[i].astype(np.float32)
+        (right_seq if is_right[i] else left_seq).append(v)
+        # Edge i→j crosses the plane?
+        if is_right[i] != is_right[j] and abs(d[i] - d[j]) > 1e-10:
+            t = d[i] / (d[i] - d[j])
+            p = (tri[i] + t * (tri[j] - tri[i])).astype(np.float32)
+            left_seq.append(p)
+            right_seq.append(p)
+            edge_pts.append(p)
+
+    def fan(pts):
+        if len(pts) < 3:
+            return []
+        tris_out = []
+        for k in range(1, len(pts) - 1):
+            tris_out.append(np.array([pts[0], pts[k], pts[k + 1]], dtype=np.float32))
+        return tris_out
+
+    edge = (edge_pts[0], edge_pts[1]) if len(edge_pts) == 2 else None
+    return fan(left_seq), fan(right_seq), edge
+
+
+def _build_cap_tris(edge_segments, axis, outward_positive):
+    """
+    Build a flat cap face from the edge segments produced by clipping.
+    edge_segments : list of (p0, p1) point pairs lying on the cut plane.
+    axis           : 0=X or 1=Y — the normal axis of the cut plane.
+    outward_positive : True → normal points in +axis direction (left tile cap).
+    """
+    if not edge_segments:
+        return []
+
+    # Chain segments into loops using proximity matching
+    tol = 0.02   # mm
+    def key(p):
+        return tuple(np.round(np.array(p, dtype=float) / tol).astype(int))
+
+    from collections import defaultdict
+    adj = defaultdict(list)
+    pts  = {}
+    for p0, p1 in edge_segments:
+        k0, k1 = key(p0), key(p1)
+        pts[k0] = np.array(p0, dtype=np.float32)
+        pts[k1] = np.array(p1, dtype=np.float32)
+        adj[k0].append(k1)
+        adj[k1].append(k0)
+
+    remaining = set(pts.keys())
+    loops = []
+    while remaining:
+        start = next(iter(remaining))
+        loop  = [start]
+        remaining.discard(start)
+        prev, curr = None, start
+        for _ in range(len(pts) + 2):
+            nbrs = [n for n in adj[curr] if n != prev]
+            unvisited = [n for n in nbrs if n in remaining]
+            if unvisited:
+                nxt = unvisited[0]
+            elif start in nbrs and len(loop) >= 3:
+                break
+            else:
+                break
+            loop.append(nxt)
+            remaining.discard(nxt)
+            prev, curr = curr, nxt
+        if len(loop) >= 3:
+            loops.append([pts[k] for k in loop])
+
+    cap_tris = []
+    for loop_pts in loops:
+        arr = np.array(loop_pts, dtype=np.float32)
+        cx  = arr[:, 0].mean(); cy = arr[:, 1].mean(); cz = arr[:, 2].mean()
+        centre = np.array([cx, cy, cz], dtype=np.float32)
+        n = len(arr)
+        for i in range(n):
+            a, b = arr[i], arr[(i + 1) % n]
+            cross = np.cross(b - a, centre - a)
+            if (cross[axis] > 0) == outward_positive:
+                cap_tris.append(np.array([a, b, centre], dtype=np.float32))
+            else:
+                cap_tris.append(np.array([a, centre, b], dtype=np.float32))
+    return cap_tris
+
+
+def _clip_mesh_at_plane(tris, axis, value):
+    """
+    Clip the mesh at an axis-aligned plane.
+    Returns (left_tris, right_tris) both as (N,3,3) float32 arrays.
+    Each half includes a flat cap face closing the cut.
+    """
+    left_list, right_list, edge_segs = [], [], []
+    for tri in tris:
+        lt, rt, edge = _clip_tri(tri, axis, value)
+        left_list.extend(lt)
+        right_list.extend(rt)
+        if edge is not None:
+            edge_segs.append(edge)
+
+    left_list.extend (_build_cap_tris(edge_segs, axis, outward_positive=True))
+    right_list.extend(_build_cap_tris(edge_segs, axis, outward_positive=False))
+
+    def to_arr(lst):
+        return np.array(lst, dtype=np.float32) if lst else np.zeros((0, 3, 3), dtype=np.float32)
+    return to_arr(left_list), to_arr(right_list)
+
+
+def _tile_model(all_tris, out_file, xn_max, yn_max,
+                tile_mm=190.0, pin_diameter_mm=3.0, add_pins=True,
+                log=print):
+    """
+    Feature 8: Divide the model into tiles with clean flat mating faces.
+
+    Each tile boundary is a true mesh clip — crossing triangles are split at
+    the plane and each half receives a flat cap face. Adjacent tiles therefore
+    have perfectly matching flat faces and can be assembled after printing.
+
+    Alignment pins protrude perpendicular to the mating face (not upward).
+    Pin on the tile with the higher index; socket on the lower-index neighbour.
+    """
+    n_cols = max(1, int(np.ceil(xn_max / tile_mm)))
+    n_rows = max(1, int(np.ceil(yn_max / tile_mm)))
+
+    if n_cols == 1 and n_rows == 1:
+        write_stl(all_tris.astype(np.float32), out_file)
+        return [out_file]
+
+    stem, ext = os.path.splitext(out_file)
+    log(f"  Tiling: {n_rows}×{n_cols} tiles  ({tile_mm:.0f}mm, flat cuts)")
+
+    # ── Cut into column strips along X ────────────────────────────────────────
+    col_meshes = []
+    remainder  = all_tris.astype(np.float32)
+    for col in range(1, n_cols):
+        left, remainder = _clip_mesh_at_plane(remainder, axis=0, value=col * tile_mm)
+        col_meshes.append(left)
+    col_meshes.append(remainder)
+
+    pin_r     = pin_diameter_mm / 2.0
+    out_paths = []
+
+    for col_idx, col_mesh in enumerate(col_meshes):
+        # ── Cut column strip into row tiles along Y ───────────────────────────
+        row_meshes = []
+        remainder  = col_mesh
+        for row in range(1, n_rows):
+            bottom, remainder = _clip_mesh_at_plane(remainder, axis=1, value=row * tile_mm)
+            row_meshes.append(bottom)
+        row_meshes.append(remainder)
+
+        for row_idx, tile_mesh in enumerate(row_meshes):
+            if not tile_mesh.size:
+                continue
+
+            # ── Alignment pins on mating faces ────────────────────────────────
+            if add_pins and pin_r > 0:
+                pin_list = []
+                z_mid = (tile_mesh[:, :, 2].min() + tile_mesh[:, :, 2].max()) / 2.0
+
+                # Right face (+X): pin protrudes in +X
+                if col_idx < n_cols - 1:
+                    pin_list.append(_hemisphere_tris(
+                        (col_idx + 1) * tile_mm, (row_idx + 0.5) * tile_mm, z_mid,
+                        pin_r, direction=[1, 0, 0]))
+                # Left face (-X): socket protrudes in -X
+                if col_idx > 0:
+                    pin_list.append(_hemisphere_tris(
+                        col_idx * tile_mm, (row_idx + 0.5) * tile_mm, z_mid,
+                        pin_r, direction=[-1, 0, 0]))
+                # Top face (+Y): pin protrudes in +Y
+                if row_idx < n_rows - 1:
+                    pin_list.append(_hemisphere_tris(
+                        (col_idx + 0.5) * tile_mm, (row_idx + 1) * tile_mm, z_mid,
+                        pin_r, direction=[0, 1, 0]))
+                # Bottom face (-Y): socket protrudes in -Y
+                if row_idx > 0:
+                    pin_list.append(_hemisphere_tris(
+                        (col_idx + 0.5) * tile_mm, row_idx * tile_mm, z_mid,
+                        pin_r, direction=[0, -1, 0]))
+
+                if pin_list:
+                    tile_mesh = np.vstack([tile_mesh] + pin_list)
+
+            tile_path = f"{stem}_tile_{row_idx+1}_{col_idx+1}{ext}"
+            write_stl(tile_mesh.astype(np.float32), tile_path)
+            log(f"    Tile [{row_idx+1},{col_idx+1}]: {len(tile_mesh):,} triangles → "
+                f"{os.path.basename(tile_path)}")
+            out_paths.append(tile_path)
+
+    return out_paths
 
 
 def order_boundary(b_edges_arr):
@@ -238,13 +488,102 @@ def place_label(pix, w_cells, h_cells, interior_cols_by_row, n_rows):
     return cells
 
 
-def build_bottom_face(interior_arr, text_cells, cell_mm, recess_mm):
+def _round_scale_distance(real_per_mm, max_mm, unit):
+    """
+    Return (bar_mm, label_str) for the largest round-number real-world distance
+    that fits within max_mm of model width.
+    e.g. real_per_mm=47.2 ft/mm, max_mm=50 → bar_mm=21.2, label='1000 ft'
+    """
+    candidates = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
+    for c in reversed(candidates):
+        bar_mm = c / real_per_mm
+        if bar_mm <= max_mm:
+            return bar_mm, f"{c} {unit}"
+    return None, None
+
+
+def _build_scale_bar_cells(bar_mm, cell_mm, interior_cols_by_row, n_rows,
+                            text_cells, bar_label, font_pt):
+    """
+    Build the (col, row) cell set for a scale bar placed directly below the
+    label text, centred on the same column position.
+
+    Returns a set of (col, row) cells, all guaranteed to be within interior_cols_by_row.
+    """
+    if not interior_cols_by_row:
+        return set()
+
+    interior_set = {(c, r) for r, cols in interior_cols_by_row.items() for c in cols}
+    bar_cells_wide = max(1, int(round(bar_mm / cell_mm)))
+    tick_h = 3   # cells tall for end ticks
+    gap    = 2   # cells gap between label bottom and bar top
+
+    # ── Anchor position ───────────────────────────────────────────────────────
+    if text_cells:
+        label_rows = sorted({r for c, r in text_cells})
+        label_cols = sorted({c for c, r in text_cells})
+        label_col_mid = (label_cols[0] + label_cols[-1]) // 2
+        best_row  = label_rows[-1] + gap          # below label
+        best_start = label_col_mid - bar_cells_wide // 2
+    else:
+        # No label — centre on the widest row
+        best_row   = max(interior_cols_by_row,
+                         key=lambda r: len(interior_cols_by_row[r]))
+        row_cols   = interior_cols_by_row[best_row]
+        mid        = row_cols[len(row_cols) // 2]
+        best_start = mid - bar_cells_wide // 2
+
+    # Verify tick_h consecutive rows exist at best_row
+    if not all(r in interior_cols_by_row for r in range(best_row, best_row + tick_h)):
+        return set()
+
+    row_cols   = interior_cols_by_row.get(best_row, [])
+    if not row_cols:
+        return set()
+
+    # Clamp to row bounds
+    best_start = max(row_cols[0], min(best_start, row_cols[-1] - bar_cells_wide))
+    bar_end    = best_start + bar_cells_wide
+
+    cells = set()
+
+    # Middle bar row
+    bar_row = best_row + tick_h // 2
+    for c in range(best_start, bar_end):
+        cells.add((c, bar_row))
+
+    # End ticks
+    for r in range(best_row, best_row + tick_h):
+        cells.add((best_start, r))
+        cells.add((bar_end - 1, r))
+
+    # Distance label centred below the bar
+    try:
+        pix, w_px, h_px = render_text_bitmap(bar_label, max(8, font_pt - 2), cell_mm)
+        lc = best_start + bar_cells_wide // 2 - w_px // 2
+        lr = best_row + tick_h + 1
+        for rr, cc in zip(*np.where(pix)):
+            cells.add((lc + int(cc), lr + int(rr)))
+    except Exception:
+        pass
+
+    # Clip to footprint
+    cells = cells & interior_set
+    return cells
+
+
+def build_bottom_face(interior_arr, text_cells, cell_mm, recess_mm,
+                      scale_cells=None, b_loops=None, xn=None, yn=None):
     rd   = recess_mm
+    # Combine label text and scale bar cells into a single recess set
+    all_recess_cells = set(text_cells)
+    if scale_cells:
+        all_recess_cells |= scale_cells
     cols = interior_arr[:, 0].astype(float)
     rows = interior_arr[:, 1].astype(float)
     x0   = cols * cell_mm;  x1 = x0 + cell_mm
     y0   = rows * cell_mm;  y1 = y0 + cell_mm
-    is_recess = np.array([(int(c), int(r)) in text_cells
+    is_recess = np.array([(int(c), int(r)) in all_recess_cells
                           for c, r in zip(cols, rows)], dtype=bool)
     flat_mask = ~is_recess
     tris = []
@@ -268,22 +607,22 @@ def build_bottom_face(interior_arr, text_cells, cell_mm, recess_mm):
             [[rx0, ry0, rd], [rx0, ry1, rd], [rx1, ry0, rd]],
             [[rx1, ry0, rd], [rx0, ry1, rd], [rx1, ry1, rd]],
         ]
-        if (cx, cy - 1) not in text_cells:
+        if (cx, cy - 1) not in all_recess_cells:
             recess_tris += [
                 [[rx0, ry0, 0.], [rx1, ry0, 0.], [rx1, ry0, rd]],
                 [[rx0, ry0, 0.], [rx1, ry0, rd], [rx0, ry0, rd]],
             ]
-        if (cx, cy + 1) not in text_cells:
+        if (cx, cy + 1) not in all_recess_cells:
             recess_tris += [
                 [[rx0, ry1, 0.], [rx1, ry1, rd], [rx1, ry1, 0.]],
                 [[rx0, ry1, 0.], [rx0, ry1, rd], [rx1, ry1, rd]],
             ]
-        if (cx - 1, cy) not in text_cells:
+        if (cx - 1, cy) not in all_recess_cells:
             recess_tris += [
                 [[rx0, ry0, 0.], [rx0, ry0, rd], [rx0, ry1, rd]],
                 [[rx0, ry0, 0.], [rx0, ry1, rd], [rx0, ry1, 0.]],
             ]
-        if (cx + 1, cy) not in text_cells:
+        if (cx + 1, cy) not in all_recess_cells:
             recess_tris += [
                 [[rx1, ry0, 0.], [rx1, ry1, rd], [rx1, ry0, rd]],
                 [[rx1, ry0, 0.], [rx1, ry1, 0.], [rx1, ry1, rd]],
@@ -364,11 +703,178 @@ def _project_lonlat_to_meters(lon, lat):
     return x, y
 
 
+def _read_vr_bag_full(filepath, log=print, min_resolution_m=None):
+    """
+    Full Variable-Resolution BAG reader (Feature 7).
+    Reconstructs all refinement sub-grids at native survey resolution.
+    Falls back gracefully to supergrid for cells with no refinement data.
+
+    min_resolution_m : if set, skip refinement cells whose native resolution
+                       is finer than this value (Feature 6 integration).
+    """
+    try:
+        import h5py
+    except ImportError:
+        raise ImportError(
+            "h5py is required to open BAG files.\n"
+            "Install it with:  pip install h5py"
+        )
+
+    with h5py.File(filepath, 'r') as f:
+        vr_meta    = f['/BAG_root/varres_metadata'][:]
+        vr_data    = f['/BAG_root/varres_refinements'][:]
+        elev_super = f['/BAG_root/elevation'][:]
+        meta_bytes = f['/BAG_root/metadata'][()]
+        is_vr      = True   # caller already confirmed this
+
+    # Re-use supergrid reader just for its CRS/bbox parsing logic
+    # by reading the metadata XML — duplicate the projection logic inline
+    if hasattr(meta_bytes, 'decode'):
+        meta_xml = meta_bytes.decode('utf-8', errors='replace')
+    else:
+        flat = meta_bytes.ravel()
+        if flat.dtype.kind in ('S', 'O'):
+            meta_xml = b''.join(
+                v if isinstance(v, bytes) else v.encode('utf-8')
+                for v in flat
+            ).decode('utf-8', errors='replace')
+        else:
+            meta_xml = bytes(flat.tolist()).decode('utf-8', errors='replace')
+
+    import xml.etree.ElementTree as ET
+    meta_xml = re.sub(r'<[?]xml[^?]*[?]>', '', meta_xml).strip()
+    meta_xml = re.sub(r'\s+xmlns(?::\w+)?="[^"]*"', '', meta_xml)
+    meta_xml = re.sub(r'<(\w+):', '<', meta_xml)
+    meta_xml = re.sub(r'</(\w+):', '</', meta_xml)
+    try:
+        root = ET.fromstring(meta_xml)
+    except ET.ParseError:
+        root = None
+
+    def find_text(tag):
+        if root is not None:
+            el = root.find('.//' + tag)
+            if el is not None:
+                dec = el.find('Decimal')
+                txt = dec.text if dec is not None else el.text
+                if txt:
+                    return float(txt.strip())
+        m = re.search(
+            rf'<{tag}[^>]*>[ \t\n\r]*(?:<Decimal>)?[ \t\n\r]*([-0-9.]+)[ \t\n\r]*(?:</Decimal>)?[ \t\n\r]*</{tag}>',
+            meta_xml)
+        if m:
+            return float(m.group(1))
+        return None
+
+    west  = find_text('westBoundLongitude')
+    east  = find_text('eastBoundLongitude')
+    south = find_text('southBoundLatitude')
+    north = find_text('northBoundLatitude')
+
+    rows_sg, cols_sg = elev_super.shape
+    nodata = 1_000_000.0
+
+    log(f"⚑  BAG format detected — Variable Resolution (VR)")
+
+    # ── Validate varres_metadata field names before iterating ─────────────────
+    # Field names are from the OGC BAG spec but vary across implementations.
+    # If they don't match, fall back to supergrid and log what IS present.
+    _REQUIRED_VR_FIELDS = {
+        'dimensions_x', 'dimensions_y',
+        'resolution_x', 'resolution_y',
+        'sw_corner_x',  'sw_corner_y',
+        'start_index',
+    }
+    _actual_fields = set(vr_meta.dtype.names) if vr_meta.dtype.names else set()
+    _missing = _REQUIRED_VR_FIELDS - _actual_fields
+    if _missing:
+        log(f"  ⚠  VR field names don't match spec — missing: {sorted(_missing)}")
+        log(f"     Present fields: {sorted(_actual_fields)}")
+        log(f"     Falling back to supergrid reader")
+        return _read_bag_supergrid(filepath, log=log)
+
+    # Also check varres_refinements has a 'depth' field
+    if vr_data.dtype.names and 'depth' not in vr_data.dtype.names:
+        log(f"  ⚠  varres_refinements has no 'depth' field — found: {vr_data.dtype.names}")
+        log(f"     Falling back to supergrid reader")
+        return _read_bag_supergrid(filepath, log=log)
+
+    # Estimate native resolution from first non-empty cell
+    native_res_m = None
+    for cell in vr_meta.ravel():
+        nx, ny = int(cell['dimensions_x']), int(cell['dimensions_y'])
+        if nx > 0 and ny > 0:
+            native_res_m = float(min(cell['resolution_x'], cell['resolution_y']))
+            break
+    if native_res_m:
+        log(f"✓  Supergrid: {rows_sg} × {cols_sg} cells   native resolution: {native_res_m:.1f} m")
+
+    log("   Reading refinement layers ...")
+    xs, ys, zs = [], [], []
+    empty = 0
+    skipped_fine = 0
+
+    for r in range(rows_sg):
+        for c in range(cols_sg):
+            cell = vr_meta[r, c]
+            nx, ny = int(cell['dimensions_x']), int(cell['dimensions_y'])
+            if nx == 0 or ny == 0:
+                empty += 1
+                # Use supergrid value as fallback if valid
+                sg_z = float(elev_super[r, c])
+                if sg_z != nodata and np.isfinite(sg_z):
+                    # Compute supergrid cell centre position from bbox
+                    if all(v is not None for v in [west, east, south, north]):
+                        sg_lon = west + (c + 0.5) * (east  - west)  / cols_sg
+                        sg_lat = south + (r + 0.5) * (north - south) / rows_sg
+                        xs.append(np.array([sg_lon]))
+                        ys.append(np.array([sg_lat]))
+                        zs.append(np.array([sg_z]))
+                continue
+
+            rx, ry = float(cell['resolution_x']), float(cell['resolution_y'])
+
+            # Decimation cap (Feature 6): skip cells finer than min_resolution_m
+            if min_resolution_m is not None and min(rx, ry) < min_resolution_m:
+                skipped_fine += 1
+                continue
+
+            swx, swy = float(cell['sw_corner_x']), float(cell['sw_corner_y'])
+            start    = int(cell['start_index'])
+            n_pts    = nx * ny
+            sub      = vr_data[start : start + n_pts]
+            depths   = sub['depth'].reshape(ny, nx)
+            gx       = np.arange(nx) * rx + swx
+            gy       = np.arange(ny) * ry + swy
+            gxx, gyy = np.meshgrid(gx, gy)
+            mask     = depths != nodata
+            xs.append(gxx[mask])
+            ys.append(gyy[mask])
+            zs.append(depths[mask])
+
+    if not xs:
+        raise ValueError("VR BAG: no valid soundings found in refinement layers.")
+
+    total     = sum(len(a) for a in xs)
+    non_empty = rows_sg * cols_sg - empty
+    log(f"   Reconstructed: {total:,} points from {non_empty:,} non-empty cells"
+        + (f" ({skipped_fine:,} fine cells skipped)" if skipped_fine else ""))
+
+    xs_arr = np.concatenate(xs)
+    ys_arr = np.concatenate(ys)
+    zs_arr = np.concatenate(zs)
+
+    # Project to metres if coordinates are geographic
+    if west is not None and abs(west) <= 180:
+        xs_arr, ys_arr = _project_lonlat_to_meters(xs_arr, ys_arr)
+    return xs_arr, ys_arr, zs_arr, "m"
+
+
 def _read_bag_supergrid(filepath, log=lambda _: None):
     """
     Read a BAG (Bathymetric Attributed Grid) file and return (x, y, z, coord_unit).
-    Reads the supergrid elevation layer only — valid for both standard and VR BAGs.
-    Full VR refinement layer support is planned for v1.2.
+    Reads the supergrid elevation layer only — used for standard (non-VR) BAGs.
+    VR BAGs are handled by _read_vr_bag_full().
 
     Requires h5py:  pip install h5py
     """
@@ -481,7 +987,7 @@ def _read_bag_supergrid(filepath, log=lambda _: None):
     variant = "Variable Resolution (VR) — supergrid only" if is_vr else "Standard"
     log(f"⚑  BAG format detected — {variant}")
     if is_vr:
-        log("    Full VR refinement support coming in v1.2")
+        log("    (VR refinement layers not used by supergrid reader)")
     res_x = (east - west) / cols
     res_y = (north - south) / rows
     # Approximate resolution in metres at survey centre
@@ -493,7 +999,157 @@ def _read_bag_supergrid(filepath, log=lambda _: None):
     return x, y, z_pts, coord_unit
 
 
-def _load_xyz_array(filepath, log=lambda _: None):
+def _read_geotiff_pil(filepath, log, min_resolution_m=None):
+    """
+    Fallback GeoTIFF reader using Pillow only (no rasterio).
+    Reads geotransform from standard TIFF tags (33550 / 33922).
+    Works for projected CRS files. For geographic (lat/lon) CRS the
+    caller should use _read_geotiff() with rasterio instead.
+    """
+    from PIL import Image
+    img = Image.open(filepath)
+    data = np.array(img).astype(float)
+    if data.ndim == 3:
+        data = data[:, :, 0]   # first band
+
+    tag = getattr(img, 'tag_v2', {}) or {}
+
+    # ModelPixelScaleTag = 33550 → (ScaleX, ScaleY, ScaleZ)
+    # ModelTiepointTag   = 33922 → (I, J, K, X, Y, Z) per tiepoint
+    pixel_scale = tag.get(33550)
+    tiepoints   = tag.get(33922)
+
+    if pixel_scale is None or tiepoints is None:
+        raise ValueError(
+            "GeoTIFF is missing geotransform tags (33550/33922). "
+            "Install rasterio for full GeoTIFF support:  pip install rasterio"
+        )
+
+    dx       =  float(pixel_scale[0])   # pixel width  (east positive)
+    dy       = -float(pixel_scale[1])   # pixel height (north positive → stored positive, Y decreases)
+    origin_x =  float(tiepoints[3])
+    origin_y =  float(tiepoints[4])
+
+    rows_g, cols_g = data.shape
+    log(f"⚑  GeoTIFF detected (PIL reader) — {rows_g}×{cols_g} grid")
+
+    # Stride for decimation
+    stride = 1
+    if min_resolution_m is not None and dx > 0:
+        stride = max(1, int(min_resolution_m / dx))
+    if stride > 1:
+        data = data[::stride, ::stride]
+        rows_g, cols_g = data.shape
+        log(f"   Stride {stride} applied → {rows_g}×{cols_g}")
+
+    # Nodata: try tag 42113, fall back to -999999 (CUDEM convention)
+    nodata_tag = tag.get(42113)
+    nodata_val = float(nodata_tag[0]) if nodata_tag else None
+
+    nodata_mask = np.ones(data.shape, dtype=bool)
+    if nodata_val is not None:
+        nodata_mask &= (data != nodata_val)
+    nodata_mask &= (data != -999999) & np.isfinite(data)
+
+    if not np.any(nodata_mask):
+        raise ValueError("GeoTIFF contains no valid data cells.")
+
+    r_idx, c_idx = np.where(nodata_mask)
+    xs_raw = origin_x + (c_idx * stride) * dx
+    ys_raw = origin_y - (r_idx * stride) * abs(dy)
+    zs     = data[nodata_mask]
+
+    log(f"✓  {int(np.sum(nodata_mask)):,} valid cells loaded (PIL reader)")
+
+    # Heuristic: if coordinates look geographic, project to metres
+    if abs(origin_x) <= 180 and abs(origin_y) <= 90:
+        log("   Geographic CRS detected — projecting to metres")
+        log("   (install rasterio for proper CRS handling: pip install rasterio)")
+        xs_raw, ys_raw = _project_lonlat_to_meters(xs_raw, ys_raw)
+
+    return xs_raw, ys_raw, zs, "m"
+
+
+def _read_geotiff(filepath, log=lambda _: None, min_resolution_m=None):
+    """
+    Read a GeoTIFF bathymetry file and return (x, y, z, coord_unit).
+    Uses rasterio when available for full CRS support; falls back to a
+    Pillow-based reader for simple projected GeoTIFFs.
+    Supports optional resolution cap via striding (Feature 6).
+    """
+    try:
+        import rasterio
+        from rasterio.transform import xy as rio_xy
+    except ImportError:
+        log("  rasterio not installed — using PIL fallback reader")
+        log("  For full CRS support:  pip install rasterio")
+        return _read_geotiff_pil(filepath, log=log, min_resolution_m=min_resolution_m)
+
+    with rasterio.open(filepath) as src:
+        transform  = src.transform
+        crs        = src.crs
+        nodata     = src.nodata
+        native_res = abs(transform.a)   # pixel width in CRS units
+
+        # ── Decimation stride (Feature 6) ────────────────────────────────────
+        stride = 1
+        if min_resolution_m is not None and native_res > 0:
+            stride = max(1, int(min_resolution_m / native_res))
+
+        data = src.read(1, out_shape=(
+            1,
+            max(1, src.height // stride),
+            max(1, src.width  // stride),
+        ), resampling=rasterio.enums.Resampling.nearest).squeeze().astype(float)
+
+        # Rebuild transform for strided read
+        from rasterio.transform import from_bounds
+        strided_transform = from_bounds(
+            *src.bounds, data.shape[1], data.shape[0])
+
+    rows_g, cols_g = data.shape
+    log(f"⚑  GeoTIFF detected — {rows_g}×{cols_g} grid"
+        + (f" (stride {stride})" if stride > 1 else ""))
+
+    nodata_mask = (data != nodata) if nodata is not None else np.ones(data.shape, dtype=bool)
+    mask = np.isfinite(data) & nodata_mask & (data != -999999)   # -999999 = CUDEM nodata
+    if not np.any(mask):
+        raise ValueError("GeoTIFF contains no valid data cells.")
+
+    r_idx, c_idx = np.where(mask)
+    xs_raw, ys_raw = rio_xy(strided_transform, r_idx, c_idx)
+    xs_raw = np.array(xs_raw)
+    ys_raw = np.array(ys_raw)
+    zs     = data[mask]
+
+    if crs and crs.is_geographic:
+        x, y = _project_lonlat_to_meters(xs_raw, ys_raw)
+    else:
+        x, y = xs_raw, ys_raw
+
+    log(f"✓  {int(np.sum(mask)):,} valid cells loaded")
+    return x, y, zs, "m"
+
+
+def _detect_xy_coord_unit(x, y):
+    """
+    Heuristic coordinate unit detection for plain XYZ files that carry no CRS metadata.
+
+    UTM projected coordinates always have easting in [~100k, ~900k] and northing
+    in the millions. US state-plane FEET surveys always have easting well above
+    1,000,000 ft. This lets us distinguish the two most common cases reliably.
+
+    Returns 'm' or 'ft'.
+    """
+    x_med = float(np.median(np.abs(x)))
+    y_med = float(np.median(np.abs(y)))
+    # UTM signature: easting 80k-1.1M, northing > 1.5M
+    if 80_000 <= x_med <= 1_100_000 and y_med > 1_500_000:
+        return 'm'
+    return 'ft'
+
+
+def _load_xyz_array(filepath, log=lambda _: None, min_resolution_m=None):
     """
     Load an XYZ survey file into numpy arrays, handling NOAA GeoImage TXT
     format and NOAA GeoImage PDF (with embedded .txt attachment) transparently.
@@ -501,8 +1157,22 @@ def _load_xyz_array(filepath, log=lambda _: None):
     """
     import io, tempfile, os
 
-    # ── BAG: supergrid read ───────────────────────────────────────────────────
+    # ── GeoTIFF ──────────────────────────────────────────────────────────────
+    if filepath.lower().endswith(('.tif', '.tiff')):
+        return _read_geotiff(filepath, log=log, min_resolution_m=min_resolution_m)
+
+    # ── BAG ──────────────────────────────────────────────────────────────────
     if filepath.lower().endswith('.bag'):
+        # Check for VR refinement layers; use full VR reader if present
+        try:
+            import h5py
+            with h5py.File(filepath, 'r') as f:
+                is_vr = 'varres_refinements' in f['/BAG_root']
+        except Exception:
+            is_vr = False
+        if is_vr:
+            return _read_vr_bag_full(filepath, log=log,
+                                     min_resolution_m=min_resolution_m)
         return _read_bag_supergrid(filepath, log=log)
 
     # ── PDF: extract embedded Depths.txt first ────────────────────────────────
@@ -537,17 +1207,46 @@ def _load_xyz_array(filepath, log=lambda _: None):
         with open(filepath) as f:
             first_line = f.readline().strip()
         delim = '\t' if '\t' in first_line else (',' if ',' in first_line else None)
-        pts   = np.loadtxt(filepath, delimiter=delim)
+        # Skip header row if first line contains non-numeric tokens (Feature 1)
+        skiprows = 0
+        try:
+            [float(v) for v in first_line.replace(',', ' ').split()]
+        except ValueError:
+            skiprows = 1
+            log("  Skipped header row")
+        # Check column count from first data line; always load only X, Y, Z
+        data_line = first_line if skiprows == 0 else None
+        if data_line is None:
+            with open(filepath) as f:
+                f.readline()
+                data_line = f.readline().strip()
+        n_cols = len(data_line.replace(',', ' ').split()) if data_line else 3
+        if n_cols > 3:
+            log(f"  {n_cols}-column file — using first 3 (X, Y, Z), ignoring extra columns")
+        pts = np.genfromtxt(filepath, delimiter=delim, skip_header=skiprows,
+                            usecols=(0, 1, 2), dtype=float,
+                            invalid_raise=False)
+        # Drop rows where any value is NaN (blank fields, bad rows)
+        valid = np.isfinite(pts).all(axis=1)
+        n_bad = (~valid).sum()
+        if n_bad:
+            log(f"  Skipped {n_bad:,} invalid/blank rows")
+            pts = pts[valid]
         x, y, z    = pts[:, 0], pts[:, 1], pts[:, 2]
-        coord_unit = "ft"
+        coord_unit = _detect_xy_coord_unit(x, y)
+        if coord_unit == 'm':
+            log("  Detected metric coordinates (UTM/projected metres)")
+        else:
+            log("  Detected survey-feet coordinates")
     return x, y, z, coord_unit
 
 
-def _check_coordinate_compatibility(file_list, tolerance=5000):
+def _check_coordinate_compatibility(file_list, tolerance=5000, log=lambda _: None):
     """
     Load bounding boxes for each file and verify they overlap or abut within
     *tolerance* coordinate units.  Returns (compatible: bool, message: str).
     Operates on post-projection coordinates so NOAA .txt files are safe to mix.
+    Also warns when overlap is large enough to suggest same-area surveys.
     """
     bounds = []
     for f in file_list:
@@ -564,13 +1263,30 @@ def _check_coordinate_compatibility(file_list, tolerance=5000):
                 f"X gap: {x_gap:.0f}, Y gap: {y_gap:.0f}. "
                 f"Files may be in different coordinate systems or areas."
             )
+
+    # ── Overlap warning (Feature 0) ───────────────────────────────────────────
+    x_overlap = max(0, min(b[1] for b in bounds) - max(b[0] for b in bounds))
+    y_overlap = max(0, min(b[3] for b in bounds) - max(b[2] for b in bounds))
+    overlap_area  = x_overlap * y_overlap
+    smaller_area  = min((b[1] - b[0]) * (b[3] - b[2]) for b in bounds)
+    overlap_fraction = overlap_area / smaller_area if smaller_area > 0 else 0
+
+    if overlap_fraction > 0.20:
+        log(f"  ⚠  Large overlap detected ({overlap_fraction:.0%} of smaller survey)")
+        log(f"     Shoal bias applied in overlap zone — if surveys are from")
+        log(f"     different time periods, consider processing separately")
+
     return True, "compatible"
 
 
 def run_pipeline(xyz_file, label, out_file, nom_ft=None,
                  base_mm=None, z_exag=None, recess_mm=None,
                  cell_mm=None, font_pt=None,
+                 scale_bar=True,
+                 min_resolution_m=None,
+                 tile_mm=None, tile_pins=True, tile_pin_diameter_mm=3.0,
                  xyz_points=None, coord_unit=None,
+                 xyz_prethinned=False,
                  log=print):
     """
     Core conversion pipeline. log= accepts any callable (print, GUI logger, etc.)
@@ -594,7 +1310,8 @@ def run_pipeline(xyz_file, label, out_file, nom_ft=None,
         x, y, z = xyz_points
         # coord_unit already set by caller
     else:
-        x, y, z, coord_unit = _load_xyz_array(xyz_file, log=log)
+        x, y, z, coord_unit = _load_xyz_array(xyz_file, log=log,
+                                               min_resolution_m=min_resolution_m)
     log(f"  {len(x):,} points   Z ∈ [{z.min():.2f}, {z.max():.2f}] {coord_unit}")
 
     xy_span = max(x.max() - x.min(), y.max() - y.min())
@@ -615,28 +1332,31 @@ def run_pipeline(xyz_file, label, out_file, nom_ft=None,
     log(f"  Z range   : {_base:.1f} – {zn.max():.1f} mm  (×{_zexag} exaggeration)")
 
     # ── Thinning ──────────────────────────────────────────────────────────────
-    xy_tmp   = np.column_stack([xn, yn])
-    tree_tmp = KDTree(xy_tmp[:min(5000, len(xy_tmp))])
-    d_tmp, _ = tree_tmp.query(xy_tmp[:min(5000, len(xy_tmp))], k=2)
-    est_spacing = float(np.median(d_tmp[:, 1]))
-
-    if est_spacing < _cell:
-        thin_cell = _cell
-        log(f"  Auto-thinning: spacing {est_spacing:.3f}mm < {_cell}mm — "
-            f"thinning to {thin_cell:.1f}mm grid (shoal bias)")
+    if xyz_prethinned:
+        log("  Pre-thinned merge — skipping auto-thinning")
     else:
-        thin_cell = max(est_spacing / 4.0, 1e-6)
+        xy_tmp   = np.column_stack([xn, yn])
+        tree_tmp = KDTree(xy_tmp[:min(5000, len(xy_tmp))])
+        d_tmp, _ = tree_tmp.query(xy_tmp[:min(5000, len(xy_tmp))], k=2)
+        est_spacing = float(np.median(d_tmp[:, 1]))
 
-    gx  = np.floor(xn / thin_cell).astype(np.int64)
-    gy  = np.floor(yn / thin_cell).astype(np.int64)
-    key = gx * 10_000_000 + gy
-    order      = np.argsort(key * 1_000_000 - zn)
-    key_sorted = key[order]
-    _, first   = np.unique(key_sorted, return_index=True)
-    keep       = order[first]
-    if len(keep) < len(xn):
-        log(f"  {len(xn):,} → {len(keep):,} points after thinning")
-        xn, yn, zn = xn[keep], yn[keep], zn[keep]
+        if est_spacing < _cell:
+            thin_cell = _cell
+            log(f"  Auto-thinning: spacing {est_spacing:.3f}mm < {_cell}mm — "
+                f"thinning to {thin_cell:.1f}mm grid (shoal bias)")
+        else:
+            thin_cell = max(est_spacing / 4.0, 1e-6)
+
+        gx  = np.floor(xn / thin_cell).astype(np.int64)
+        gy  = np.floor(yn / thin_cell).astype(np.int64)
+        key = gx * 10_000_000 + gy
+        order      = np.argsort(key * 1_000_000 - zn)
+        key_sorted = key[order]
+        _, first   = np.unique(key_sorted, return_index=True)
+        keep       = order[first]
+        if len(keep) < len(xn):
+            log(f"  {len(xn):,} → {len(keep):,} points after thinning")
+            xn, yn, zn = xn[keep], yn[keep], zn[keep]
 
     # ── Delaunay ──────────────────────────────────────────────────────────────
     xy = np.column_stack([xn, yn])
@@ -649,19 +1369,37 @@ def run_pipeline(xyz_file, label, out_file, nom_ft=None,
     e12 = np.linalg.norm(tp2 - tp1, axis=1)
     e20 = np.linalg.norm(tp0 - tp2, axis=1)
 
-    # Bimodal edge-length detection (track-line surveys have two distinct spacings)
+    # Bimodal edge-length detection.
+    # Two cases handled:
+    #   1. Track-line surveys (>10% long edges) — always detected, single or merged.
+    #   2. Mixed-resolution merges (0.3% long edges) — only when xyz_points is set,
+    #      i.e. a multi-file merge. Single-file surveys have boundary-spanning
+    #      Delaunay triangles that easily exceed 0.3% and would incorrectly raise
+    #      nom_mm, causing the edge filter to let through boundary artifacts.
     all_edges = np.concatenate([e01, e12, e20])
     med       = np.median(all_edges)
     short_    = all_edges[all_edges <= 2 * med]
     long_     = all_edges[all_edges >  2 * med]
-    if len(long_) > 0.1 * len(all_edges):
+    long_frac = len(long_) / max(len(all_edges), 1)
+    is_merge  = xyz_points is not None
+    if long_frac > 0.1:
         nom_mm = float(np.median(long_))
         log(f"  Track-line survey detected — using cross-track spacing: {nom_mm:.2f}mm")
         log(f"  (along-track: {np.median(short_):.2f}mm, cross-track: {nom_mm:.2f}mm)")
+    elif is_merge and long_frac > 0.003 and len(long_) > 50:
+        # Mixed-resolution merge: a secondary coarser survey is present.
+        # Use the median of the longer edges so those triangles aren't filtered.
+        nom_mm = float(np.median(long_))
+        log(f"  Mixed-resolution data detected — coarser spacing: {nom_mm:.2f}mm "
+            f"({long_frac:.1%} of edges)")
     else:
         nom_mm = float(med)
     if nom_ft is not None:
         nom_mm = max(nom_mm, nom_ft * scale)
+    elif is_merge and coord_unit == "ft" and nom_mm < 0.5 and len(long_) > 0:
+        log(f"  ⚠  Nominal spacing not set — edge filter using {nom_mm:.2f}mm. "
+            f"If merged surveys have different grid spacings, set Nominal Grid "
+            f"Spacing to the coarser survey's value to prevent data loss.")
     max_edge = EDGE_FACTOR * nom_mm
 
     good = s[np.maximum(np.maximum(e01, e12), e20) <= max_edge]
@@ -702,13 +1440,14 @@ def run_pipeline(xyz_file, label, out_file, nom_ft=None,
     n_cols = int(np.ceil(xn.max() / _cell)) + 1
     n_rows = int(np.ceil(yn.max() / _cell)) + 1
     col_g, row_g = np.meshgrid(np.arange(n_cols), np.arange(n_rows))
-    cx_all = (col_g.ravel() * _cell + _cell / 2).astype(float)
-    cy_all = (row_g.ravel() * _cell + _cell / 2).astype(float)
+    col_r = col_g.ravel()
+    row_r = row_g.ravel()
+    cx_all = (col_r * _cell + _cell / 2).astype(float)
+    cy_all = (row_r * _cell + _cell / 2).astype(float)
     inside = batch_pip(cx_all, cy_all, poly_segs)
     inside_idx   = np.where(inside)[0]
-    interior_arr = np.column_stack([col_g.ravel()[inside_idx],
-                                    row_g.ravel()[inside_idx]]).astype(np.int32)
-
+    interior_arr = np.column_stack([col_r[inside_idx],
+                                    row_r[inside_idx]]).astype(np.int32)
     interior_cols_by_row = defaultdict(list)
     for col, row in interior_arr:
         interior_cols_by_row[int(row)].append(int(col))
@@ -726,14 +1465,44 @@ def run_pipeline(xyz_file, label, out_file, nom_ft=None,
     else:
         log("  No label — flat bottom face")
 
-    bottom_tris = build_bottom_face(interior_arr, text_cells, _cell, _recess)
+    # ── Scale bar (Feature 3) ─────────────────────────────────────────────────
+    scale_cells: set = set()
+    if scale_bar:
+        _max_bar_mm = xn.max() * 0.25
+        bar_mm, bar_label_str = _round_scale_distance(_real_per_mm, _max_bar_mm, coord_unit)
+        if bar_mm is not None:
+            scale_cells = _build_scale_bar_cells(
+                bar_mm, _cell, interior_cols_by_row, n_rows,
+                text_cells, bar_label_str, _font)
+            log(f"  Scale bar: {bar_label_str}  ({bar_mm:.1f} mm)")
+        else:
+            log("  Scale bar: could not fit — skipped")
+
+    bottom_tris = build_bottom_face(interior_arr, text_cells, _cell, _recess,
+                                    scale_cells=scale_cells,
+                                    b_loops=b_loops, xn=xn, yn=yn)
     log(f"  {len(interior_arr):,} bottom cells")
 
     # ── Write ─────────────────────────────────────────────────────────────────
     log(f"Writing {out_file} ...")
     all_tris = np.vstack([top_tris, wall_tris, bottom_tris]).astype(np.float32)
+
+    # ── Tiling (Feature 8) ────────────────────────────────────────────────────
+    if tile_mm is not None:
+        log("Tiling model ...")
+        out_paths = _tile_model(
+            all_tris, out_file,
+            xn_max=float(xn.max()), yn_max=float(yn.max()),
+            tile_mm=tile_mm, pin_diameter_mm=tile_pin_diameter_mm,
+            add_pins=tile_pins, log=log)
+        n_tiles = len(out_paths)
+        log(f"\n✓  {n_tiles} tile{'s' if n_tiles != 1 else ''} written  "
+            f"({len(all_tris):,} total triangles)")
+        return len(all_tris)
+
     write_stl(all_tris, out_file)
     log(f"\n✓  {os.path.basename(out_file)}  ({len(all_tris):,} triangles)")
+    return len(all_tris)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -766,6 +1535,49 @@ def get_data_dir(subfolder):
         return os.path.normpath(os.path.join(base, '..', subfolder))
 
 
+def _append_history(entry: dict):
+    """
+    Append a run record to BathyModel_history.log next to the exe/script.
+    entry keys: input, output, params (dict), triangles (int).
+    """
+    log_path = os.path.join(get_base_dir(), 'BathyModel_history.log')
+    ts   = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    pstr = '  '.join(f"{k}={v}" for k, v in entry.get('params', {}).items())
+    lines = [
+        ts,
+        f"  Input  : {entry.get('input', '')}",
+        f"  Output : {entry.get('output', '')}",
+        f"  Params : {pstr}",
+        f"  Result : {entry.get('triangles', 0):,} triangles",
+        "---",
+        "",
+    ]
+    with open(log_path, 'a', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+# ── Parameter Presets (Feature 4) ─────────────────────────────────────────────
+
+def _presets_path():
+    return os.path.join(get_base_dir(), 'BathyModel_presets.json')
+
+
+def _load_presets() -> dict:
+    path = _presets_path()
+    if os.path.exists(path):
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def _save_presets(presets: dict):
+    with open(_presets_path(), 'w', encoding='utf-8') as f:
+        json.dump(presets, f, indent=2)
+
+
 def launch_gui():
     import tkinter as tk
     from tkinter import ttk, filedialog, scrolledtext
@@ -773,12 +1585,13 @@ def launch_gui():
     class App(tk.Tk):
         def __init__(self):
             super().__init__()
-            self.title("BathyModel v1.1")
+            self.title("BathyModel v1.2")
             self.resizable(True, True)
             self.columnconfigure(0, weight=1)
             self._queue       = []
             self._merge_var   = tk.IntVar(value=0)  # 0=batch, 1=merge
             self._last_output = None
+            self._presets     = _load_presets()
 
             # ── Icon (embedded) ───────────────────────────────────────────────
             try:
@@ -820,12 +1633,12 @@ def launch_gui():
             ttk.Button(fr, text="Browse…", width=BROWSE_W,
                        command=self._browse_xyz).grid(row=0, column=3, sticky="e", **pad)
 
-            ttk.Label(fr, text="Nominal Grid Spacing (ft):", width=LABEL_W, anchor="w").grid(
+            ttk.Label(fr, text="Nominal Grid Spacing:", width=LABEL_W, anchor="w").grid(
                 row=1, column=0, sticky="w", **pad)
             self.spacing_var = tk.StringVar(value="15")
             ttk.Entry(fr, textvariable=self.spacing_var, width=ENTRY_W, justify="center").grid(
                 row=1, column=1, sticky="w", **pad)
-            ttk.Label(fr, text="(Optimised for 15x15 ft Shoal Bias Files — leave blank to auto-estimate)").grid(
+            ttk.Label(fr, text="(survey coordinate units — blank = auto-estimate)").grid(
                 row=1, column=2, columnspan=2, sticky="w", **pad)
 
             # Merge / batch toggle — hidden until >1 file selected
@@ -846,19 +1659,42 @@ def launch_gui():
             fr3.grid(row=1, column=0, sticky="ew", **pad)
             cfg(fr3)
 
-            ttk.Label(fr3, text="Z-Height Exaggeration:", width=LABEL_W, anchor="w").grid(
+            # Preset row (Feature 4)
+            ttk.Label(fr3, text="Preset:", width=LABEL_W, anchor="w").grid(
                 row=0, column=0, sticky="w", **pad)
+            self._preset_var = tk.StringVar(value="")
+            self._preset_cb  = ttk.Combobox(fr3, textvariable=self._preset_var,
+                                             width=22, state="readonly")
+            self._preset_cb.grid(row=0, column=1, sticky="w", **pad)
+            self._preset_cb.bind("<<ComboboxSelected>>", self._on_preset_select)
+            ttk.Button(fr3, text="Save", width=6,
+                       command=self._save_preset).grid(row=0, column=2, sticky="w", **pad)
+            ttk.Button(fr3, text="Delete", width=6,
+                       command=self._delete_preset).grid(row=0, column=3, sticky="e", **pad)
+            self._refresh_preset_list()
+
+            ttk.Label(fr3, text="Z-Height Exaggeration:", width=LABEL_W, anchor="w").grid(
+                row=1, column=0, sticky="w", **pad)
             var = tk.StringVar(value="3.0")
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
-                row=0, column=1, sticky="w", **pad)
+                row=1, column=1, sticky="w", **pad)
             self.param_vars["z_exag"] = var
 
             ttk.Label(fr3, text="Base Padding Thickness (mm):", width=COL2_W, anchor="w").grid(
-                row=0, column=2, sticky="w", **pad)
+                row=1, column=2, sticky="w", **pad)
             var = tk.StringVar(value="5.0")
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
-                row=0, column=3, sticky="e", **pad)
+                row=1, column=3, sticky="e", **pad)
             self.param_vars["base_mm"] = var
+
+            # Max Resolution field (Feature 6)
+            ttk.Label(fr3, text="Max Resolution (m):", width=LABEL_W, anchor="w").grid(
+                row=2, column=0, sticky="w", **pad)
+            self._maxres_var = tk.StringVar(value="")
+            ttk.Entry(fr3, textvariable=self._maxres_var, width=ENTRY_W,
+                      justify="center").grid(row=2, column=1, sticky="w", **pad)
+            ttk.Label(fr3, text="(blank = full res; recommend 4–8 for large BAGs)",
+                      anchor="w").grid(row=2, column=2, columnspan=2, sticky="w", **pad)
 
             # ── Label ─────────────────────────────────────────────────────────
             fr2 = ttk.LabelFrame(self, text="Label")
@@ -885,9 +1721,49 @@ def launch_gui():
                 row=1, column=3, sticky="e", **pad)
             self.param_vars["recess_mm"] = var
 
+            # Scale Bar checkbox (Feature 3)
+            self._scale_bar_var = tk.BooleanVar(value=True)
+            ttk.Checkbutton(fr2, text="Emboss scale bar on base",
+                            variable=self._scale_bar_var).grid(
+                row=2, column=0, columnspan=2, sticky="w", **pad)
+
+            # ── Tiling (Feature 8) ────────────────────────────────────────────
+            self._tiling_frame = ttk.LabelFrame(self, text="Tiling")
+            self._tiling_frame.grid(row=3, column=0, sticky="ew", **pad)
+            cfg(self._tiling_frame)
+            self._tiling_frame.grid_remove()   # hidden until model exceeds bed
+
+            self._tile_enable_var = tk.BooleanVar(value=False)
+            ttk.Checkbutton(self._tiling_frame, text="Split into tiles",
+                            variable=self._tile_enable_var,
+                            command=self._on_tile_toggle).grid(
+                row=0, column=0, columnspan=2, sticky="w", **pad)
+
+            ttk.Label(self._tiling_frame, text="Tile size (mm):",
+                      width=LABEL_W, anchor="w").grid(row=1, column=0, sticky="w", **pad)
+            self._tile_size_var = tk.StringVar(value="190")
+            self._tile_size_entry = ttk.Entry(self._tiling_frame,
+                                              textvariable=self._tile_size_var,
+                                              width=ENTRY_W, justify="center")
+            self._tile_size_entry.grid(row=1, column=1, sticky="w", **pad)
+
+            ttk.Label(self._tiling_frame, text="Pin diameter (mm):",
+                      width=COL2_W, anchor="w").grid(row=1, column=2, sticky="w", **pad)
+            self._tile_pin_var = tk.StringVar(value="3.0")
+            self._tile_pin_entry = ttk.Entry(self._tiling_frame,
+                                             textvariable=self._tile_pin_var,
+                                             width=ENTRY_W, justify="center")
+            self._tile_pin_entry.grid(row=1, column=3, sticky="e", **pad)
+
+            self._tile_pins_var = tk.BooleanVar(value=True)
+            ttk.Checkbutton(self._tiling_frame, text="Alignment pins",
+                            variable=self._tile_pins_var).grid(
+                row=2, column=0, columnspan=2, sticky="w", **pad)
+            self._on_tile_toggle()   # set initial entry states
+
             # ── Output ────────────────────────────────────────────────────────
             fr4 = ttk.LabelFrame(self, text="Output")
-            fr4.grid(row=3, column=0, sticky="ew", **pad)
+            fr4.grid(row=4, column=0, sticky="ew", **pad)
             cfg(fr4)
 
             ttk.Label(fr4, text=".STL File(s) Output Location:", width=LABEL_W, anchor="w").grid(
@@ -901,7 +1777,7 @@ def launch_gui():
 
             # ── Run ───────────────────────────────────────────────────────────
             btn_frame = ttk.Frame(self)
-            btn_frame.grid(row=4, column=0, pady=8)
+            btn_frame.grid(row=5, column=0, pady=8)
 
             self.run_btn = ttk.Button(btn_frame, text="Generate STL  ▶", command=self._run)
             self.run_btn.grid(row=0, column=0, padx=10)
@@ -912,14 +1788,14 @@ def launch_gui():
 
             # ── Log ───────────────────────────────────────────────────────────
             fr5 = ttk.LabelFrame(self, text="Log")
-            fr5.grid(row=5, column=0, sticky="nsew", **pad)
+            fr5.grid(row=6, column=0, sticky="nsew", **pad)
             fr5.columnconfigure(0, weight=1)
             fr5.rowconfigure(0, weight=1)
-            self.rowconfigure(5, weight=1)
+            self.rowconfigure(6, weight=1)
             self.log = scrolledtext.ScrolledText(fr5, height=14, state="disabled",
                                                  font=("Courier", 9))
             self.log.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
-            self.minsize(580, 500)
+            self.minsize(580, 540)
 
         def _open_output(self):
             path = self._last_output or self.stl_var.get().strip()
@@ -932,9 +1808,15 @@ def launch_gui():
             paths = filedialog.askopenfilenames(
                 title="Select XYZ survey file(s)",
                 initialdir=xyz_dir,
-                filetypes=[("Survey files", "*.xyz *.txt *.pdf *.bag"), ("XYZ files", "*.xyz"),
-                           ("NOAA TXT files", "*.txt"), ("NOAA GeoImage PDF", "*.pdf"),
-                           ("BAG files", "*.bag"), ("All files", "*.*")]
+                filetypes=[
+                    ("Survey files",      "*.xyz *.txt *.pdf *.bag *.tif *.tiff"),
+                    ("XYZ files",         "*.xyz"),
+                    ("NOAA TXT files",    "*.txt"),
+                    ("NOAA GeoImage PDF", "*.pdf"),
+                    ("BAG files",         "*.bag"),
+                    ("GeoTIFF files",     "*.tif *.tiff"),
+                    ("All files",         "*.*"),
+                ]
             )
             if not paths:
                 return
@@ -950,15 +1832,20 @@ def launch_gui():
                 self._merge_var.set(0)
                 self._merge_frame.grid_remove()
                 self._set_batch_mode(False)
-                # Clear spacing for NOAA formats — units are metres after
-                # projection so a ft-based default would shred the mesh
-                if path.lower().endswith(('.txt', '.pdf', '.bag')):
+                # Clear spacing for formats whose coords are already in metres
+                if path.lower().endswith(('.txt', '.pdf', '.bag', '.tif', '.tiff')):
                     self.spacing_var.set("")
+                # Show tiling section for large-format types
+                if path.lower().endswith(('.bag', '.tif', '.tiff')):
+                    self._tiling_frame.grid()
+                else:
+                    self._tiling_frame.grid_remove()
+                    self._tile_enable_var.set(False)
+                    self._on_tile_toggle()
             else:
-                stems = [os.path.splitext(os.path.basename(p))[0] for p in paths]
                 self.xyz_var.set(f"{len(paths)} files selected")
-                self._merge_frame.grid()          # show merge toggle
-                self._on_mode_change()            # apply current mode to UI state
+                self._merge_frame.grid()
+                self._on_mode_change()
 
         def _set_batch_mode(self, enabled):
             """Lock label/STL fields when running separate-file batch."""
@@ -977,11 +1864,70 @@ def launch_gui():
                 self.stl_var.set(os.path.normpath(os.path.join(stl_dir, merged_stem + '.stl')))
                 self.label_var.set(label_from_stem(stems[0]))
                 self._set_batch_mode(False)
+                self._tiling_frame.grid()   # Tiling is relevant for large merged datasets
             else:
                 # Batch mode — separate outputs, lock label/STL fields
                 self.stl_var.set(f"Auto → STL Files\\  ({len(self._queue)} files)")
                 self.label_var.set("(auto-generated from filename)")
                 self._set_batch_mode(True)
+                self._tiling_frame.grid_remove()
+                self._tile_enable_var.set(False)   # reset so it doesn't run silently
+                self._on_tile_toggle()             # grey out sub-fields
+
+        def _on_tile_toggle(self):
+            """Enable/disable tile sub-fields based on the 'Split into tiles' checkbox."""
+            enabled = self._tile_enable_var.get()
+            state = "normal" if enabled else "disabled"
+            self._tile_size_entry.configure(state=state)
+            self._tile_pin_entry.configure(state=state)
+
+        # ── Preset methods (Feature 4) ─────────────────────────────────────────
+
+        def _refresh_preset_list(self):
+            names = sorted(self._presets.keys())
+            self._preset_cb["values"] = names
+            if not names:
+                self._preset_var.set("")
+
+        def _on_preset_select(self, _event=None):
+            name = self._preset_var.get()
+            if name not in self._presets:
+                return
+            p = self._presets[name]
+            for key in ("z_exag", "base_mm", "recess_mm", "font_pt"):
+                if key in p and key in self.param_vars:
+                    self.param_vars[key].set(str(p[key]))
+            if "spacing" in p:
+                self.spacing_var.set(str(p["spacing"]))
+
+        def _save_preset(self):
+            from tkinter import simpledialog
+            name = simpledialog.askstring(
+                "Save Preset", "Preset name:", parent=self,
+                initialvalue=self._preset_var.get() or "")
+            if not name:
+                return
+            self._presets[name] = {
+                "z_exag":   self.param_vars["z_exag"].get(),
+                "base_mm":  self.param_vars["base_mm"].get(),
+                "recess_mm":self.param_vars["recess_mm"].get(),
+                "font_pt":  self.param_vars["font_pt"].get(),
+                "spacing":  self.spacing_var.get(),
+            }
+            _save_presets(self._presets)
+            self._refresh_preset_list()
+            self._preset_var.set(name)
+
+        def _delete_preset(self):
+            from tkinter import messagebox
+            name = self._preset_var.get()
+            if not name or name not in self._presets:
+                return
+            if messagebox.askyesno("Delete Preset",
+                                   f"Delete preset '{name}'?", parent=self):
+                del self._presets[name]
+                _save_presets(self._presets)
+                self._refresh_preset_list()
 
         def _browse_stl(self):
             script_dir = get_base_dir()
@@ -1017,13 +1963,20 @@ def launch_gui():
             self.log.configure(state="normal")
             self.log.delete("1.0", "end")
             self.log.configure(state="disabled")
-            spc = self.spacing_var.get().strip()
+            spc    = self.spacing_var.get().strip()
+            maxres = self._maxres_var.get().strip()
             params = dict(
-                nom_ft    = float(spc) if spc else None,
-                base_mm   = float(self.param_vars["base_mm"].get()),
-                z_exag    = float(self.param_vars["z_exag"].get()),
-                recess_mm = float(self.param_vars["recess_mm"].get()),
-                font_pt   = int(self.param_vars["font_pt"].get()),
+                nom_ft           = float(spc) if spc else None,
+                base_mm          = float(self.param_vars["base_mm"].get()),
+                z_exag           = float(self.param_vars["z_exag"].get()),
+                recess_mm        = float(self.param_vars["recess_mm"].get()),
+                font_pt          = int(self.param_vars["font_pt"].get()),
+                scale_bar        = bool(self._scale_bar_var.get()),
+                min_resolution_m = float(maxres) if maxres else None,
+                tile_mm          = (float(self._tile_size_var.get()) if self._tile_size_var.get().strip() else 190.0)
+                                    if self._tile_enable_var.get() else None,
+                tile_pins        = bool(self._tile_pins_var.get()),
+                tile_pin_diameter_mm = float(self._tile_pin_var.get()) if self._tile_pin_var.get().strip() else 3.0,
             )
             if len(self._queue) > 1 and self._merge_var.get() == 1:
                 # Merge mode — single run with concatenated point cloud
@@ -1055,9 +2008,15 @@ def launch_gui():
                         gui_log(f"\n── File {idx+1}/{len(jobs)}: "
                                 f"{os.path.basename(xyz)} ──")
                     try:
-                        run_pipeline(xyz_file=xyz, label=lbl, out_file=stl,
+                        n_tris = run_pipeline(xyz_file=xyz, label=lbl, out_file=stl,
                                      log=gui_log, **params)
                         self._last_output = stl
+                        _append_history({
+                            'input':     xyz,
+                            'output':    stl,
+                            'params':    {**params, 'label': lbl},
+                            'triangles': n_tris or 0,
+                        })
                         gui_log(f"✓ {os.path.basename(stl)}")
                     except Exception as e:
                         import traceback
@@ -1076,22 +2035,44 @@ def launch_gui():
                 self.after(0, self._log, text)
 
             try:
-                # ── Merge log header ──────────────────────────────────────────
+                # ── Load all files ────────────────────────────────────────────
                 gui_log(f"Merging {len(file_list)} files:")
-                arrays_x, arrays_y, arrays_z = [], [], []
+                raw_x, raw_y, raw_z = [], [], []
                 coord_unit = None
                 for i, fpath in enumerate(file_list):
                     x, y, z, cu = _load_xyz_array(fpath, log=gui_log)
-                    arrays_x.append(x)
-                    arrays_y.append(y)
-                    arrays_z.append(z)
+                    raw_x.append(x); raw_y.append(y); raw_z.append(z)
                     if coord_unit is None:
                         coord_unit = cu
                     gui_log(f"  [{i+1}] {os.path.basename(fpath)}  ({len(x):,} pts)")
 
+                # ── Per-file thinning using each file's own scale ─────────────
+                # Thin each file individually using its OWN footprint scale so
+                # a small pier survey retains its detail even when merged with a
+                # much larger dense survey. Using the combined scale would map
+                # 15ft pier spacing to sub-1mm and discard 80% of pier points.
+                arrays_x, arrays_y, arrays_z = [], [], []
+                for i, (x, y, z) in enumerate(zip(raw_x, raw_y, raw_z)):
+                    own_span  = max(x.max() - x.min(), y.max() - y.min())
+                    own_scale = MAX_DIM_MM / own_span if own_span > 0 else 1.0
+                    xs_mm = (x - x.min()) * own_scale
+                    ys_mm = (y - y.min()) * own_scale
+                    zn_t  = (z - z.min()) * own_scale
+                    gx_t  = np.floor(xs_mm / CELL_MM).astype(np.int64)
+                    gy_t  = np.floor(ys_mm / CELL_MM).astype(np.int64)
+                    key_t = gx_t * 10_000_000 + gy_t
+                    ord_t = np.argsort(key_t * 1_000_000 - zn_t)
+                    _, fi = np.unique(key_t[ord_t], return_index=True)
+                    keep  = ord_t[fi]
+                    arrays_x.append(x[keep])
+                    arrays_y.append(y[keep])
+                    arrays_z.append(z[keep])
+                    if len(keep) < len(x):
+                        gui_log(f"  [{i+1}] thinned: {len(x):,} → {len(keep):,} pts")
+
                 # ── Coordinate sanity check ───────────────────────────────────
                 from tkinter import messagebox
-                ok, msg = _check_coordinate_compatibility(file_list)
+                ok, msg = _check_coordinate_compatibility(file_list, log=gui_log)
                 if ok:
                     # compute overlap for log
                     bounds = []
@@ -1121,15 +2102,22 @@ def launch_gui():
                 zs = np.concatenate(arrays_z)
                 gui_log(f"  Combined: {len(xs):,} points\n")
 
-                run_pipeline(
-                    xyz_file   = f"<{len(file_list)}-file merge>",
-                    label      = label,
-                    out_file   = out_stl,
-                    xyz_points = (xs, ys, zs),
-                    coord_unit = coord_unit,
-                    log        = gui_log,
+                n_tris = run_pipeline(
+                    xyz_file      = f"<{len(file_list)}-file merge>",
+                    label         = label,
+                    out_file      = out_stl,
+                    xyz_points    = (xs, ys, zs),
+                    coord_unit    = coord_unit,
+                    xyz_prethinned= True,
+                    log           = gui_log,
                     **params,
                 )
+                _append_history({
+                    'input':  ', '.join(os.path.basename(f) for f in file_list),
+                    'output': out_stl,
+                    'params': {**params, 'label': label, 'files': len(file_list)},
+                    'triangles': n_tris or 0,
+                })
                 gui_log(f"\n✓ Done — merge complete.")
                 self._last_output = out_stl
                 self.after(0, lambda: self.open_btn.configure(state="normal"))
