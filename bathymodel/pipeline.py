@@ -15,7 +15,7 @@ from .readers import load_survey
 from .solid import build_solid, recess_cells, solid_triangles, surface_outline
 from .surface import scale_to_model, thin_points, triangulate
 from .survey import project_lonlat
-from .tiling import tile_model
+from .tiling import split_into_tiles
 
 
 @dataclass
@@ -70,24 +70,28 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
             f"increase Edge Filter")
     cells = layout_markings(label, pts, surface_outline(good), survey.coord_unit,
                             settings, log=log)
-    all_tris = solid_triangles(
-        recess_cells(solid, cells, settings.cell_mm, settings.recess_mm))
+    solid = recess_cells(solid, cells, settings.cell_mm, settings.recess_mm)
 
     # ── Write ─────────────────────────────────────────────────────────────────
-    log(f"Writing {out_file} ...")
-    if settings.tile_mm is not None:
+    if settings.tile_mm is None:
+        tiles = {(1, 1): solid}
+    else:
         log("Tiling model ...")
-        out_paths = tile_model(
-            all_tris, out_file,
-            xn_max=float(pts.xn.max()), yn_max=float(pts.yn.max()),
-            tile_mm=settings.tile_mm, pin_diameter_mm=settings.tile_pin_diameter_mm,
-            add_pins=settings.tile_pins, log=log)
-        n_tiles = len(out_paths)
-        log(f"\n✓  {n_tiles} tile{'s' if n_tiles != 1 else ''} written  "
-            f"({len(all_tris):,} total triangles)")
-        return Result(len(all_tris), out_paths)
-
-    log("  " + mesh_check(all_tris))
-    write_stl(all_tris, out_file)
-    log(f"\n✓  {os.path.basename(out_file)}  ({len(all_tris):,} triangles)")
-    return Result(len(all_tris), [out_file])
+        tiles = split_into_tiles(solid, settings.tile_mm,
+                                 settings.tile_pin_diameter_mm if settings.tile_pins else 0.0,
+                                 log=log)
+        if len(tiles) == 1:
+            log("  Model fits within one tile")
+    stem, ext = os.path.splitext(out_file)
+    paths, total = [], 0
+    for (row, col), tile in tiles.items():
+        path = out_file if len(tiles) == 1 else f"{stem}_tile_{row}_{col}{ext}"
+        tris = solid_triangles(tile)
+        log(f"Writing {path} ...")
+        log("  " + mesh_check(tris))
+        write_stl(tris, path)
+        paths.append(path)
+        total += len(tris)
+    what = os.path.basename(out_file) if len(tiles) == 1 else f"{len(tiles)} tiles written"
+    log(f"\n✓  {what}  ({total:,} triangles)")
+    return Result(total, paths)

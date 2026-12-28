@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BathyModel v1.2
+BathyModel v1.3
 Facility-scale bathymetric survey to 3D-printable STL converter.
 
 Copyright (C) 2026 Katfish Heavy Industries

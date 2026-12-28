@@ -10,7 +10,7 @@ _MARK_OVERLAP_MM = 0.01   # joins label pixels that only touch at a corner
 _EDGE_MARGIN_MM  = 1.0    # keeps markings from breaking through the side walls
 
 
-def _manifold3d():
+def manifold3d():
     try:
         import manifold3d
     except ImportError:
@@ -70,7 +70,7 @@ def build_solid(pts, good):
     The base is a flat copy of the surface triangles and each open edge gets a
     wall, so every face meets its neighbours exactly and the result is closed.
     """
-    m3 = _manifold3d()
+    m3 = manifold3d()
     a, b, c = (np.column_stack([pts.xn, pts.yn])[good[:, k]] for k in range(3))
     twice_area = ((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
                   - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
@@ -99,7 +99,7 @@ def recess_cells(solid, cells, cell_mm, recess_mm):
     """Cut a set of (col, row) cells into the underside, clear of the side walls."""
     if not cells or recess_mm <= 0:
         return solid
-    m3 = _manifold3d()
+    m3 = manifold3d()
     # One rectangle per unbroken run of cells in a row
     c, r  = np.array(sorted(cells, key=lambda cell: (cell[1], cell[0]))).T
     new   = np.ones(len(c), dtype=bool)

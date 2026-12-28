@@ -13,14 +13,38 @@ in a slicer, or in print.**
 | Vertical datums are not checked when merging. A real NOAA BAG and GeoTIFF of the same water differ by 0.5 m, so the higher one hides the other | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
 | Merging a fine and a coarse survey can be logged as a "track-line survey", which loosens the edge filter | Not planned yet |
-| Tiles are not watertight; "sockets" are bumps; pins can float outside the model | Phase 5 |
-| A non-numeric entry leaves the Generate button disabled | Phase 5 |
-| Selecting several files keeps the 15 ft spacing, even for metric files | Phase 5 |
-| Window is about 950 pixels tall with every section open, too tall for small laptop screens | Phase 5 |
-| Open Output File works on Windows only, and not for tiled output | Phase 5 |
-| Font size is ignored where the Linux fonts are missing, so probably on Windows | Phase 5 |
 
 ---
+
+## Phase 5: tiles, window, fonts (2026-12-28)
+
+**Changed**
+- Tiles are cut from the finished solid, so they are watertight. Sockets are real
+  holes, 0.2 mm larger than the pins, and no pin floats or hangs outside. Tiles
+  stay within the tile size, pins included.
+- A bad entry is refused with the field's name, and Generate stays usable.
+- Choosing several files clears the 15 ft spacing if any is a metric format.
+- The window fits a 768-pixel-high screen; the log shrinks if needed.
+- Open Output File works on Windows, Mac and Linux code paths, and opens the
+  folder for tiles.
+- A batch with failures says how many failed instead of "Done".
+- The label font ships with the app, so font size works on every system.
+- `BathyModel.spec` builds the app: `pyinstaller BathyModel.spec`.
+- Version is now 1.3 in the window and README.
+
+**Ran**
+- Test suite: 129 of 129 passed on Python 3.12 and 3.13.
+- 10 tiled runs (2 made-up surveys, 3 real NOAA BAGs, 3 and 6 mm pins): all 118
+  tiles watertight, within size, and none overlap when put together.
+- The real window on virtual 768 and 1080 pixel screens: bad entries, tiles, Open
+  Output File and a broken file behaved. Another 11 runs were as expected.
+- Packaged app from `BathyModel.spec` on Linux: 3 of 3 files worked, with labels.
+
+**Limits:** thin or narrow joints get no pins, and the log counts them. On one
+real river survey that was 12 joints with 3 mm pins.
+
+**Not tested:** Windows or Mac at all, how pins fit once printed, or tiles in a
+slicer.
 
 ## Phase 4: BAG and GeoTIFF loading (2026-12-28)
 

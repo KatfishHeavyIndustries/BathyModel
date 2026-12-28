@@ -53,3 +53,10 @@ class Settings:
             raise InputError("Units must be auto, ft or m.")
         if self.z_values not in ('auto', 'depth', 'elevation'):
             raise InputError("Z values must be auto, depth or elevation.")
+        if not self.font_pt >= 1:
+            raise InputError("Font size must be at least 1 pt.")
+        if self.tile_mm is not None:
+            if not self.tile_mm >= 20:
+                raise InputError("Tile size must be at least 20 mm.")
+            if self.tile_pins and not 0 < self.tile_pin_diameter_mm <= 10:
+                raise InputError("Pin diameter must be between 0 and 10 mm.")

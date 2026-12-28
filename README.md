@@ -1,4 +1,4 @@
-# BathyModel v1.2
+# BathyModel v1.3
 
 **© Katfish Heavy Industries**
 
@@ -12,6 +12,7 @@ Not intended for portfolio or city-scale datasets.
 ## Contents
 
 - [Overview](#overview)
+- [What's New in v1.3](#whats-new-in-v13)
 - [What's New in v1.2](#whats-new-in-v12)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
@@ -52,6 +53,17 @@ vertical exaggeration makes relief visible at print scale.
 
 ---
 
+## What's New in v1.3
+
+- **Watertight models** — every STL, tiles included, is checked before it is written and should slice without repair.
+- **Shoals are kept** — thinning and Max Resolution always keep the shallowest point.
+- **Tiles that fit together** — pins and matching sockets with clearance, placed only where there is room.
+- **BAG and GeoTIFF** — VR BAGs load at full resolution, BAG positions are exact, and units are read from the file.
+- **Merging** — feet and metres, and different coordinate systems, are converted to match.
+- **Units, Z Values and Edge Filter** — new settings for when the automatic guess is wrong.
+
+---
+
 ## What's New in v1.2
 
 ### New input formats
@@ -80,7 +92,7 @@ vertical exaggeration makes relief visible at print scale.
 
 ### Distributed executable (recommended)
 
-1. Copy `BathyModelV1.2.rar` within a folder of your choice, e.g. `F:\BathyModel\`
+1. Copy `BathyModelV1.3.rar` within a folder of your choice, e.g. `F:\BathyModel\`
 2. Uncompress the file, and run the .exe
 3. Example Files are included from various sources in the \XYZ Files Folder.
 
@@ -328,7 +340,7 @@ filter, recess depth, font size, and spacing — not label text, which is survey
 | Parameter | Default | Description |
 |---|---|---|
 | Label Text | (from filename) | Text recessed into the bottom face. Leave blank for a flat base. |
-| Font Size (pt) | 14 | Rendered using DejaVu Sans Bold. |
+| Font Size (pt) | 14 | Rendered using DejaVu Sans Bold, which is included. |
 | Text Recess Depth (mm) | 1.5 | Depth of the recessed label into the base. Must be less than the base thickness. |
 | Emboss scale bar on base | ✓ on | Adds a physical scale bar with distance label to the opposite end of the base from the label text. |
 
@@ -349,8 +361,8 @@ automatically from each input filename.
 Multiple files run sequentially in a background thread; the GUI stays responsive.
 
 **Open Output File** — opens the most recently completed STL in the system's
-default viewer (e.g. Windows 3D Viewer, PrusaSlicer, Bambu Studio). Works
-correctly in single, batch, and merge modes. Enabled after a successful run.
+default viewer (e.g. Windows 3D Viewer, PrusaSlicer, Bambu Studio). For a
+tiled model it opens the folder holding the tiles. Enabled after a successful run.
 
 ---
 
@@ -507,16 +519,18 @@ is active (the primary use case is bay-wide BAG merges).
 
 ### How it works
 
-The model footprint is divided into a grid of tiles each fitting within the
-specified tile size. Adjacent tiles share a 5mm overlap zone. At each shared
-edge midpoint, a hemispherical alignment pin is added to one tile and a
-matching socket to the neighbour, so assembled tiles are spatially accurate.
+The model is cut into a grid of equal tiles, each within the specified size.
+Each joint gets up to two half-ball pins on one tile and matching sockets in the
+next. Sockets are 0.2 mm larger all round so printed parts fit.
+
+A joint that is too thin or too short for a pin is left plain, and the log says
+how many were. A smaller pin diameter or thicker base helps.
 
 ```
 ┌──────────┬──────────┐
 │  Tile 1  │  Tile 2  │
-│       ●──┼──○       │  ← pin / socket at each shared edge midpoint
-│          │          │
+│       ●──┼──○       │  ← pins on one tile, sockets in the next
+│       ●──┼──○       │
 └──────────┴──────────┘
 ```
 
@@ -532,9 +546,9 @@ survey_merged_tile_1_2.stl
 | Option | Default | Description |
 |---|---|---|
 | Split into tiles | off | Enable tiling. If the model fits within one tile, a single file is written. |
-| Tile size (mm) | 190 | Maximum XY dimension per tile. Set to your printer's usable bed size. |
+| Tile size (mm) | 190 | Maximum XY dimension per tile, pins included. At least 20. Set to your printer's usable bed size. |
 | Alignment pins | on | Add hemisphere pins and sockets at shared edges. |
-| Pin diameter (mm) | 3.0 | Pin hemisphere diameter. Match to your printer's capability. |
+| Pin diameter (mm) | 3.0 | Up to 10. The joint must be at least 1.6 mm thicker than the pin. |
 
 ---
 
@@ -578,7 +592,7 @@ Edge Filter:
 
 **Mesh check** — every edge of the file is checked before it is written.
 `watertight` means it should slice without repair. Tiled output is checked
-tile by tile and currently still needs your slicer's repair.
+tile by tile.
 
 **Track-line survey detected** — shown when the point spacing analysis finds
 a bimodal edge-length distribution, indicating a multibeam track-line survey.
@@ -648,11 +662,6 @@ This is normal for large files. A survey with 100,000+ points will take
 several minutes at this step. VR BAG files at native resolution can have
 millions of points — use Max Resolution to reduce the load if needed. The GUI
 remains responsive throughout.
-
-**Open Output File does nothing after a batch run**
-
-Fixed in v1.1. The button now tracks the last successfully written file
-across all modes (single, batch, and merge).
 
 **NOAA PDF: "No .txt attachment found"**
 
@@ -759,13 +768,14 @@ python -m pytest
 
 **PyInstaller (single-file Windows exe):**
 
-Run from your `Scripts\` folder in Command Prompt:
+Run `pip install pyinstaller`, then in the folder holding `BathyModel.py`:
 
 ```
-pyinstaller --onefile --windowed --collect-all rasterio --icon=BathyModel.ico --name=BathyModel BathyModel.py
+pyinstaller BathyModel.spec
 ```
 
-`--collect-all rasterio` is needed; without it the exe cannot use rasterio.
+`BathyModel.spec` includes the label font and all of rasterio, and uses
+`BathyModel.ico` if it is next to it.
 
 The exe will be at `dist\BathyModel.exe`. Copy it to your release folder
 alongside the README.

@@ -2,24 +2,25 @@
 # Licensed under the GNU GPL version 3; see LICENSE.
 """Label text and scale bar, laid out as grid cells on the base."""
 
+import os
 from collections import defaultdict
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'DejaVuSans-Bold.ttf')
+
+
+def load_font(size):
+    """DejaVu Sans Bold ships with the app, so labels look the same everywhere."""
+    try:
+        return ImageFont.truetype(_FONT, size)
+    except OSError:
+        return ImageFont.load_default(size)
+
 
 def render_text_bitmap(text, font_pt, cell_mm):
-    font = ImageFont.load_default()
-    for fp in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ]:
-        try:
-            font = ImageFont.truetype(fp, font_pt)
-            break
-        except OSError:
-            pass
+    font = load_font(font_pt)
     probe = Image.new("L", (4000, 400))
     bbox  = ImageDraw.Draw(probe).textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]

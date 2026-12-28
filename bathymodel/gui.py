@@ -5,10 +5,15 @@
 import dataclasses
 import datetime
 import json
+import math
 import os
 import re
+import subprocess
+import sys
 import threading
+import traceback
 
+from . import __version__
 from .config import EDGE_FACTOR, InputError, Settings
 from .paths import get_base_dir, get_data_dir
 from .pipeline import run, run_merged
@@ -49,6 +54,11 @@ def _append_history(entry: dict):
         f.write('\n'.join(lines) + '\n')
 
 
+def _to_open(paths):
+    """What Open Output File should show: the file, or the folder of a set of tiles."""
+    return paths[0] if len(paths) == 1 else os.path.dirname(os.path.abspath(paths[0]))
+
+
 def _history_params(settings):
     params = dataclasses.asdict(settings)
     del params['cell_mm']   # not adjustable in the GUI
@@ -84,7 +94,7 @@ def launch_gui():
     class App(tk.Tk):
         def __init__(self):
             super().__init__()
-            self.title("BathyModel v1.2")
+            self.title(f"BathyModel v{__version__}")
             self.resizable(True, True)
             self.columnconfigure(0, weight=1)
             self._queue       = []
@@ -103,7 +113,7 @@ def launch_gui():
             except Exception:
                 pass
 
-            pad      = dict(padx=10, pady=4)
+            pad      = dict(padx=10, pady=2)
             LABEL_W  = 28
             ENTRY_W  = 8
             BROWSE_W = 10
@@ -318,11 +328,29 @@ def launch_gui():
                                                  font=("Courier", 9))
             self.log.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
             self.minsize(580, 540)
+            self._fit_to_screen()
 
         def _open_output(self):
-            path = self._last_output or self.stl_var.get().strip()
-            if path and os.path.exists(path):
-                os.startfile(path)
+            path = self._last_output
+            if not path or not os.path.exists(path):
+                self._log(f"ERROR: {path or 'The output'} no longer exists.")
+                return
+            try:
+                if hasattr(os, 'startfile'):
+                    os.startfile(path)
+                else:
+                    opener = 'open' if sys.platform == 'darwin' else 'xdg-open'
+                    subprocess.Popen([opener, path])
+            except OSError as e:
+                self._log(f"ERROR: Could not open {path}: {e}")
+
+        def _fit_to_screen(self):
+            """Shrink the log rather than let the window run off a small screen."""
+            self.geometry("")
+            self.update_idletasks()
+            room = self.winfo_screenheight() - 90   # title bar and taskbar
+            if self.winfo_reqheight() > room:
+                self.geometry(f"{self.winfo_reqwidth()}x{room}")
 
         def _browse_xyz(self):
             xyz_dir = get_data_dir('XYZ Files')
@@ -346,6 +374,9 @@ def launch_gui():
             # These describe one survey, so never carry them over to the next
             self._units_var.set("Auto")
             self._z_var.set("Auto")
+            # These formats are metric, so a spacing in feet would be wrong
+            if any(p.lower().endswith(('.txt', '.pdf', '.bag', '.tif', '.tiff')) for p in paths):
+                self.spacing_var.set("")
             stl_dir = get_data_dir('STL Files')
             os.makedirs(stl_dir, exist_ok=True)
             if len(paths) == 1:
@@ -357,9 +388,6 @@ def launch_gui():
                 self._merge_var.set(0)
                 self._merge_frame.grid_remove()
                 self._set_batch_mode(False)
-                # Clear spacing for formats whose coords are already in metres
-                if path.lower().endswith(('.txt', '.pdf', '.bag', '.tif', '.tiff')):
-                    self.spacing_var.set("")
                 # Show tiling section for large-format types
                 if path.lower().endswith(('.bag', '.tif', '.tiff')):
                     self._tiling_frame.grid()
@@ -371,6 +399,7 @@ def launch_gui():
                 self.xyz_var.set(f"{len(paths)} files selected")
                 self._merge_frame.grid()
                 self._on_mode_change()
+            self._fit_to_screen()
 
         def _set_batch_mode(self, enabled):
             """Lock label/STL fields when running separate-file batch."""
@@ -398,6 +427,7 @@ def launch_gui():
                 self._tiling_frame.grid_remove()
                 self._tile_enable_var.set(False)   # reset so it doesn't run silently
                 self._on_tile_toggle()             # grey out sub-fields
+            self._fit_to_screen()
 
         def _on_tile_toggle(self):
             """Enable/disable tile sub-fields based on the 'Split into tiles' checkbox."""
@@ -473,6 +503,50 @@ def launch_gui():
             self.log.see("end")
             self.log.configure(state="disabled")
 
+        def _settings(self):
+            """Read every field. Raises InputError naming the first bad one."""
+            def number(text, name, kind=float, blank=None):
+                text = text.strip()
+                if not text and blank is not None:
+                    return blank[0]
+                try:
+                    value = kind(text)
+                except ValueError:
+                    value = float('nan')
+                if not math.isfinite(value):
+                    wanted = "a whole number" if kind is int else "a number"
+                    raise InputError(f"{name} must be {wanted}, not '{text}'.")
+                return value
+
+            p = {k: v.get() for k, v in self.param_vars.items()}
+            tiled = self._tile_enable_var.get()
+            return Settings(
+                nom_ft           = number(self.spacing_var.get(), "Nominal Grid Spacing", blank=[None]),
+                base_mm          = number(p["base_mm"], "Base Padding Thickness"),
+                z_exag           = number(p["z_exag"], "Z-Height Exaggeration"),
+                recess_mm        = number(p["recess_mm"], "Text Recess Depth"),
+                font_pt          = number(p["font_pt"], "Font Size", int),
+                edge_factor      = number(p["edge_factor"], "Edge Filter"),
+                units            = _UNITS[self._units_var.get()],
+                z_values         = _Z_VALUES[self._z_var.get()],
+                scale_bar        = bool(self._scale_bar_var.get()),
+                min_resolution_m = number(self._maxres_var.get(), "Max Resolution", blank=[None]),
+                tile_mm          = (number(self._tile_size_var.get(), "Tile size", blank=[190.0])
+                                    if tiled else None),
+                tile_pins        = bool(self._tile_pins_var.get()),
+                tile_pin_diameter_mm = (number(self._tile_pin_var.get(), "Pin diameter", blank=[3.0])
+                                        if tiled else 3.0),
+            )
+
+        def _finished(self, output=None):
+            """Runs in the window's thread when a job ends."""
+            self.run_btn.configure(state="normal")
+            self._set_batch_mode(len(self._queue) > 1 and self._merge_var.get() == 0)
+            if output:
+                self._last_output = output
+            if self._last_output:
+                self.open_btn.configure(state="normal")
+
         def _run(self):
             if not self._queue:
                 self._log("ERROR: No XYZ file selected.")
@@ -484,28 +558,17 @@ def launch_gui():
             if len(self._queue) > 1 and self._merge_var.get() == 1 and not stl_path:
                 self._log("ERROR: No output STL path set.")
                 return
+            try:
+                settings = self._settings()
+                settings.validate()
+            except InputError as e:
+                self._log(f"ERROR: {e}")
+                return
             self.run_btn.configure(state="disabled")
+            self.open_btn.configure(state="disabled")
             self.log.configure(state="normal")
             self.log.delete("1.0", "end")
             self.log.configure(state="disabled")
-            spc    = self.spacing_var.get().strip()
-            maxres = self._maxres_var.get().strip()
-            settings = Settings(
-                nom_ft           = float(spc) if spc else None,
-                base_mm          = float(self.param_vars["base_mm"].get()),
-                z_exag           = float(self.param_vars["z_exag"].get()),
-                recess_mm        = float(self.param_vars["recess_mm"].get()),
-                font_pt          = int(self.param_vars["font_pt"].get()),
-                edge_factor      = float(self.param_vars["edge_factor"].get()),
-                units            = _UNITS[self._units_var.get()],
-                z_values         = _Z_VALUES[self._z_var.get()],
-                scale_bar        = bool(self._scale_bar_var.get()),
-                min_resolution_m = float(maxres) if maxres else None,
-                tile_mm          = (float(self._tile_size_var.get()) if self._tile_size_var.get().strip() else 190.0)
-                                    if self._tile_enable_var.get() else None,
-                tile_pins        = bool(self._tile_pins_var.get()),
-                tile_pin_diameter_mm = float(self._tile_pin_var.get()) if self._tile_pin_var.get().strip() else 3.0,
-            )
             if len(self._queue) > 1 and self._merge_var.get() == 1:
                 # Merge mode — single run with concatenated point cloud
                 threading.Thread(
@@ -530,6 +593,7 @@ def launch_gui():
             def gui_log(text):
                 self.after(0, self._log, text)
 
+            output, failed = None, 0
             try:
                 for idx, (xyz, lbl, stl) in enumerate(jobs):
                     if len(jobs) > 1:
@@ -537,64 +601,75 @@ def launch_gui():
                                 f"{os.path.basename(xyz)} ──")
                     try:
                         result = run(xyz, lbl, stl, settings, log=gui_log)
-                        self._last_output = stl
+                        output = _to_open(result.paths)
                         _append_history({
                             'input':     xyz,
-                            'output':    stl,
+                            'output':    ', '.join(result.paths),
                             'params':    {**_history_params(settings), 'label': lbl},
                             'triangles': result.triangles,
                         })
-                        gui_log(f"✓ {os.path.basename(stl)}")
                     except InputError as e:
+                        failed += 1
                         gui_log(f"ERROR on {os.path.basename(xyz)}: {e}")
                     except Exception as e:
-                        import traceback
+                        failed += 1
                         gui_log(f"ERROR on {os.path.basename(xyz)}: {e}\n"
                                 f"{traceback.format_exc()}")
-                total = len(jobs)
-                gui_log(f"\n✓ Done — {total} file{'s' if total > 1 else ''} processed.")
-                self.after(0, lambda: self.open_btn.configure(state="normal"))
+                done = len(jobs) - failed
+                if failed:
+                    gui_log(f"\n⚠  {failed} of {len(jobs)} failed — see the errors above.")
+                else:
+                    gui_log(f"\n✓ Done — {done} file{'s' if done > 1 else ''} processed.")
             finally:
-                self.after(0, lambda: self.run_btn.configure(state="normal"))
-                self.after(0, lambda: self._set_batch_mode(False))
+                self.after(0, self._finished, output)
+
+        def _ask(self, title, message):
+            """Yes/no question from a worker thread, shown by the window's own thread."""
+            from tkinter import messagebox
+            answer, ready = [False], threading.Event()
+
+            def show():
+                try:
+                    answer[0] = messagebox.askyesno(title, message, icon="warning", parent=self)
+                finally:
+                    ready.set()
+            self.after(0, show)
+            ready.wait()
+            return answer[0]
 
         def _run_merge_worker(self, file_list, label, out_stl, settings):
-            import traceback
-            from tkinter import messagebox
             def gui_log(text):
                 self.after(0, self._log, text)
 
             def confirm(msg):
-                return messagebox.askyesno(
+                return self._ask(
                     "Coordinate Warning",
                     f"Coordinate compatibility check failed:\n{msg}\n\n"
                     "Files may be from different areas or coordinate systems.\n"
-                    "Proceed anyway?",
-                    icon="warning"
-                )
+                    "Proceed anyway?")
 
+            output = None
             try:
                 result = run_merged(file_list, label, out_stl, settings,
                                     log=gui_log, confirm=confirm)
                 if result is None:
                     gui_log("Merge cancelled by user.")
                     return
+                output = _to_open(result.paths)
                 _append_history({
                     'input':  ', '.join(os.path.basename(f) for f in file_list),
-                    'output': out_stl,
+                    'output': ', '.join(result.paths),
                     'params': {**_history_params(settings), 'label': label,
                                'files': len(file_list)},
                     'triangles': result.triangles,
                 })
-                gui_log(f"\n✓ Done — merge complete.")
-                self._last_output = out_stl
-                self.after(0, lambda: self.open_btn.configure(state="normal"))
+                gui_log("\n✓ Done — merge complete.")
             except InputError as e:
                 gui_log(f"ERROR: {e}")
             except Exception as e:
                 gui_log(f"ERROR: {e}\n{traceback.format_exc()}")
             finally:
-                self.after(0, lambda: self.run_btn.configure(state="normal"))
+                self.after(0, self._finished, output)
 
     app = App()
     app.mainloop()

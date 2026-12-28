@@ -4,8 +4,9 @@
 
 import argparse
 import os
+import sys
 
-from .config import Settings
+from .config import InputError, Settings
 from .paths import get_data_dir
 from .pipeline import run
 
@@ -24,6 +25,10 @@ def cli_main(argv=None):
                    help='whether z is positive down or positive up')
     args = p.parse_args(argv)
 
+    # Log symbols such as ✓ must not stop a run when Windows output is redirected
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(errors='replace')
+
     out_file = args.output
     if not out_file:
         stl_dir = get_data_dir('STL Files')
@@ -32,5 +37,8 @@ def cli_main(argv=None):
         out_file = os.path.join(stl_dir, stem + '.stl')
         print(f"  Output: {os.path.normpath(out_file)}")
 
-    run(args.input, args.label, out_file,
-        Settings(nom_ft=args.spacing, units=args.units, z_values=args.z_values))
+    try:
+        run(args.input, args.label, out_file,
+            Settings(nom_ft=args.spacing, units=args.units, z_values=args.z_values))
+    except InputError as e:
+        sys.exit(f"ERROR: {e}")
