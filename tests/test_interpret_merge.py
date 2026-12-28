@@ -1,0 +1,253 @@
+"""Units, depth direction and merging, checked against a known seafloor."""
+
+import numpy as np
+import pytest
+
+import surveys
+from bathymodel.cli import cli_main
+from bathymodel.config import InputError, Settings
+from bathymodel.interpret import US_SURVEY_FOOT_M, convert_unit, guess_unit, interpret
+from bathymodel.merge import check_coordinate_compatibility, merge_surveys
+from bathymodel.pipeline import run
+from bathymodel.survey import EARTH_RADIUS_M, Survey
+from test_baseline import read_stl
+
+
+def quiet(_):
+    pass
+
+
+def depth_at(x, y):
+    """True depth in metres at a position in metres."""
+    return 20 + 5 * np.sin(x / 60) + 3 * np.cos(y / 45)
+
+
+def patch(x0, x1, step, y1=300.):
+    x, y = (g.ravel() for g in np.meshgrid(np.arange(x0, x1, step), np.arange(0, y1, step)))
+    return x, y
+
+
+def write(path, *columns, delimiter=' ', fmt='%.4f'):
+    np.savetxt(path, np.column_stack(columns), fmt=fmt, delimiter=delimiter)
+    return str(path)
+
+
+def write_lonlat(path, x, y, depth):
+    lat = 37.8 + np.degrees(y / EARTH_RADIUS_M)
+    lon = -122.4 + np.degrees(x / (EARTH_RADIUS_M * np.cos(np.radians(37.8))))
+    return write(path, lat, lon, depth, delimiter=',', fmt='%.9f')
+
+
+def merge(files, log=quiet, **settings):
+    return merge_surveys(files, Settings(**settings), log=log)
+
+
+# ── Units ─────────────────────────────────────────────────────────────────────
+
+# Real positions in State Plane (feet and metres) and UTM
+PLACES = [
+    ('San Francisco', 6_009_934, 2_123_032, 'ft'), ('San Francisco', 1_831_832, 647_101, 'm'),
+    ('San Francisco UTM', 551_900, 4_184_900, 'm'),
+    ('New York', 978_704, 194_306, 'ft'), ('New York', 298_310, 59_225, 'm'),
+    ('Seattle', 1_266_255, 222_549, 'ft'), ('Seattle', 385_955, 67_833, 'm'),
+    ('Seattle UTM', 548_900, 5_272_000, 'm'),
+    ('Miami', 929_315, 522_957, 'ft'), ('Miami', 283_256, 159_398, 'm'),
+    ('Miami UTM', 583_200, 2_850_500, 'm'),
+    ('Boston', 783_195, 2_956_563, 'ft'), ('Boston', 238_718, 901_162, 'm'),
+    ('Galveston', 3_309_848, 13_684_399, 'ft'), ('Galveston', 1_008_844, 4_171_013, 'm'),
+    ('Norfolk', 12_116_968, 3_512_642, 'ft'), ('Norfolk', 3_693_259, 1_070_655, 'm'),
+    ('Portland', 7_638_587, 694_288, 'ft'), ('Portland', 2_328_240, 211_620, 'm'),
+]
+
+
+@pytest.mark.parametrize('place,x,y,unit', PLACES)
+def test_unit_guess_is_never_confidently_wrong(place, x, y, unit):
+    guess, confident = guess_unit(np.array([x]), np.array([y]))
+    assert guess == unit or not confident
+
+
+@pytest.mark.parametrize('place', ['San Francisco UTM', 'Seattle UTM', 'Galveston'])
+def test_clear_cases_do_not_warn(place):
+    _, x, y, unit = next(p for p in PLACES if p[0] == place)
+    assert guess_unit(np.array([x]), np.array([y])) == (unit, True)
+
+
+def test_units_setting_overrides_the_guess_only_where_the_file_is_silent():
+    plain = Survey(np.array([1e6]), np.array([2e5]), np.array([5.]))
+    assert interpret(plain, log=quiet).coord_unit == 'ft'
+    assert interpret(plain, units='m', log=quiet).coord_unit == 'm'
+    stated = Survey(np.array([1e6]), np.array([2e5]), np.array([5.]), coord_unit='m')
+    assert interpret(stated, units='ft', log=quiet).coord_unit == 'm'
+
+
+def test_feet_and_metres_convert_back():
+    s = Survey(np.array([6e6]), np.array([2.1e6]), np.array([-30.]), 'ft')
+    m = convert_unit(s, 'm')
+    assert m.x[0] == pytest.approx(6e6 * 1200 / 3937)
+    assert convert_unit(m, 'ft').x[0] == pytest.approx(6e6, abs=1e-6)
+
+
+# ── Depth direction ───────────────────────────────────────────────────────────
+
+def elevations(z, warned=None, merging=False, **kw):
+    log = []
+    s = interpret(Survey(np.zeros(len(z)), np.zeros(len(z)), np.array(z, float),
+                         'm', kw.pop('z_is', None)), merging=merging, log=log.append, **kw)
+    if warned is not None:
+        assert any('⚠' in line for line in log) == warned
+    return s.z.tolist()
+
+
+def test_z_direction():
+    assert elevations([10, 20], warned=False) == [-10, -20]
+    assert elevations([-10, -20], warned=False) == [-10, -20]
+    # mostly land, but the depths are larger
+    assert elevations([5] * 6 + [-20] * 4, warned=True) == [5] * 6 + [-20] * 4
+    # depths with one drying height
+    assert elevations([12.] * 40 + [-.5], warned=False)[-1] == .5
+    assert elevations([5, 5, -4], z_values='elevation', warned=False) == [5, 5, -4]
+
+
+def test_elevation_grids():
+    assert elevations([30, 30, -4], z_is='elevation', warned=False) == [30, 30, -4]
+    assert elevations([10, 20], z_is='elevation', warned=True) == [-10, -20]
+    assert elevations([10, 20], z_is='elevation', z_values='elevation') == [10, 20]
+    # a merge-wide setting must not turn over a file that states its direction
+    assert elevations([-10, -20], z_is='elevation', z_values='depth', merging=True) == [-10, -20]
+
+
+def test_mostly_land_survey_prints_the_right_way_up(tmp_path):
+    x, y = patch(0, 300, 10)
+    src = write(tmp_path / 'a.xyz', x + 5.5e5, y + 4.18e6, np.where(x < 200, 5, -20))
+    out = tmp_path / 'o.stl'
+    run(src, '', str(out), Settings(scale_bar=False), log=quiet)
+    v = read_stl(out).reshape(-1, 3)
+    land, water = v[v[:, 0] < 100][:, 2].max(), v[v[:, 0] > 160][:, 2].max()
+    assert land > water + 5
+
+
+# ── Merging ───────────────────────────────────────────────────────────────────
+
+def assert_matches_truth(merged, x0, y0, tol, scale=1.0):
+    """Compare each merged point with the true seafloor at that position."""
+    x, y = (merged.x - merged.x.min()) * scale + x0, (merged.y - merged.y.min()) * scale + y0
+    assert np.abs(-merged.z * scale - depth_at(x, y)).max() < tol
+
+
+def test_lonlat_files_land_side_by_side(tmp_path):
+    a, b = patch(0, 300, 10), patch(300, 600, 10)
+    files = [write_lonlat(tmp_path / 'a.txt', *a, depth_at(*a)),
+             write_lonlat(tmp_path / 'b.txt', *b, depth_at(*b))]
+    m = merge(files)
+    assert np.ptp(m.x) == pytest.approx(590, abs=.5)
+    assert np.ptp(m.y) == pytest.approx(290, abs=.5)
+    assert len(m) == len(a[0]) + len(b[0])
+    assert_matches_truth(m, 0, 0, tol=.05)
+
+
+@pytest.mark.parametrize('first', ['ft', 'm'])
+def test_feet_and_metre_files_line_up(tmp_path, first):
+    """Two halves of one survey in the same State Plane zone, one per unit."""
+    ox, oy = 3_693_000., 1_070_000.   # Virginia South, metres
+    a, b = patch(0, 300, 10), patch(300, 600, 10)
+    k = 1 / US_SURVEY_FOOT_M
+    ft = write(tmp_path / 'ft.xyz', (a[0] + ox) * k, (a[1] + oy) * k, depth_at(*a) * k)
+    metre = tmp_path / 'm.xyz'
+    write(metre, b[0] + ox, b[1] + oy, depth_at(*b))
+    from bathymodel import merge as module
+    # The metre file is not recognisable, so state it the way a reader would
+    real = module.load_survey
+
+    def load(path, **kw):
+        s = real(path, **kw)
+        if path == str(metre):
+            s.coord_unit = 'm'
+        return s
+    files = [ft, str(metre)] if first == 'ft' else [str(metre), ft]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(module, 'load_survey', load)
+        m = merge(files)
+    assert m.coord_unit == first
+    scale = 1.0 if first == 'm' else US_SURVEY_FOOT_M
+    assert np.ptp(m.x) * scale == pytest.approx(590, abs=.01)
+    assert_matches_truth(m, 0, 0, tol=.01, scale=scale)
+
+
+@pytest.mark.parametrize('sign', [1, -1])
+def test_merge_thinning_keeps_the_shallowest_point(tmp_path, sign):
+    rng = np.random.default_rng(0)
+    x, y, d = rng.random(90_000) * 200, rng.random(90_000) * 200, 10 + rng.random(90_000) * 10
+    x[:2], y[:2] = [0, 200], [0, 200]
+    dense = write(tmp_path / 'a.xyz', x + 6e6, y + 2e6, d * sign)
+    other = patch(400, 600, 20, 200)
+    far = write(tmp_path / 'b.xyz', other[0] + 6e6, other[1] + 2e6, np.full(len(other[0]), 15. * sign))
+    m = merge([dense, far])
+    kept = m.z[m.x < 6e6 + 300]
+    assert len(kept) < 45_000
+    assert -kept.mean() < 13.5   # about 2 points per cell on average; deepest would be > 16
+
+
+@pytest.mark.parametrize('order', [(0, 1), (1, 0)])
+def test_shallowest_survey_wins_where_they_overlap(tmp_path, order):
+    a, b = patch(0, 400, 10), patch(200, 600, 7)
+    files = [write(tmp_path / 'a.xyz', a[0] + 6e6, a[1] + 2e6, np.full(len(a[0]), 20.)),
+             write(tmp_path / 'b.xyz', b[0] + 6e6, b[1] + 2e6, 20 + (b[0] - 300) / 50)]
+    m = merge([files[i] for i in order])
+    inner = m.y < 2e6 + 285   # b runs slightly past the end of a
+    x, depth = m.x[inner] - 6e6, -m.z[inner]
+    # b is shallower than a until x = 300, then deeper until a ends at 390
+    assert depth[(x > 215) & (x < 285)].max() < 20
+    assert np.allclose(depth[(x > 315) & (x < 380)], 20)
+    assert (depth[x > 410] > 20).all() and len(depth[x > 410])
+
+
+def test_same_file_twice_changes_nothing(tmp_path):
+    src = str(tmp_path / 'a.xyz')
+    surveys.feet_xyz(src)
+    once, twice = merge([src]), merge([src, src])
+    assert np.array_equal(once.x, twice.x) and np.array_equal(once.z, twice.z)
+
+
+def test_survey_filling_a_gap_in_another_is_kept(tmp_path):
+    a = patch(0, 300, 10)
+    hole = (abs(a[0] - 150) < 60) & (abs(a[1] - 150) < 60)
+    b = a[0][hole], a[1][hole]
+    a = a[0][~hole], a[1][~hole]
+    files = [write(tmp_path / 'a.xyz', a[0] + 6e6, a[1] + 2e6, np.full(len(a[0]), 10.)),
+             write(tmp_path / 'b.xyz', b[0] + 6e6, b[1] + 2e6, np.full(len(b[0]), 30.))]
+    m = merge(files)
+    inner = (abs(m.x - 6e6 - 150) < 40) & (abs(m.y - 2e6 - 150) < 40)
+    assert inner.sum() > 20 and np.allclose(m.z[inner], -30)
+
+
+def test_lonlat_with_projected_is_refused(tmp_path):
+    a = patch(0, 300, 10)
+    files = [write_lonlat(tmp_path / 'noaa.txt', *a, depth_at(*a)),
+             write(tmp_path / 'port.xyz', a[0] + 6e6, a[1] + 2e6, depth_at(*a))]
+    with pytest.raises(InputError, match='noaa.txt'):
+        merge(files)
+
+
+def test_different_named_systems_are_refused():
+    from bathymodel.merge import _to_common_coordinates
+    x = np.arange(4.)
+    pair = [Survey(x, x, x, 'm', crs=c) for c in ('EPSG:26910', 'EPSG:26911')]
+    with pytest.raises(InputError, match='EPSG:26911'):
+        _to_common_coordinates(pair, ['a.tif', 'b.tif'], quiet)
+
+
+def test_chain_of_neighbours_is_compatible_in_any_order():
+    def box(x0):
+        return Survey(np.array([x0, x0 + 1000.]), np.array([0., 1000.]), np.zeros(2), 'ft')
+    a, b, c = box(0), box(6000), box(12000)
+    for trio in ([a, b, c], [a, c, b], [c, a, b]):
+        assert check_coordinate_compatibility(trio)[0]
+    assert not check_coordinate_compatibility([a, c])[0]
+
+
+def test_command_line_options(tmp_path, capsys):
+    src, out = str(tmp_path / 'a.xyz'), str(tmp_path / 'o.stl')
+    surveys.feet_xyz(src)
+    cli_main([src, '', out, '15', '--units', 'm', '--z-values', 'elevation'])
+    text = capsys.readouterr().out
+    assert 'metres (as set)' in text and 'Elevation -' not in text

@@ -6,7 +6,7 @@ import io
 
 import numpy as np
 
-from ..survey import Survey, project_lonlat_to_meters
+from ..survey import Survey
 
 
 def extract_noaa_from_pdf(pdf_path):
@@ -69,9 +69,8 @@ def detect_noaa_format(filepath):
 
 def _to_survey(pts, log):
     lat, lon, depth = pts[:, 0], pts[:, 1], pts[:, 2]
-    x, y = project_lonlat_to_meters(lon, lat)
-    log("✓  Converted: columns remapped (lon, lat, depth) and projected to metres")
-    return Survey(x, y, depth, "m")
+    log("✓  Converted: columns remapped (lon, lat, depth), to be projected to metres")
+    return Survey(lon, lat, depth, "m", z_is="depth", lonlat=True)
 
 
 def read_pdf(filepath, log=lambda _: None):

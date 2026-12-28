@@ -103,6 +103,12 @@ reader if rasterio is not installed, with full CRS support available when it is.
 python BathyModel.py
 ```
 
+**Command line** (one file; spacing and options are optional):
+
+```
+python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values depth
+```
+
 ---
 
 ## Quick Start
@@ -144,17 +150,24 @@ etc.) load correctly. Only the first three columns (X, Y, Z) are used:
   4-column file — using first 3 (X, Y, Z), ignoring extra columns
 ```
 
-**Coordinate units** — BathyModel auto-detects whether coordinates are in
-survey feet or metres by checking the easting range:
-- UTM easting (< 1,100,000) with northing > 1,500,000 → **metres** detected
-- US State Plane feet (easting typically > 1,000,000 ft) → **feet** detected
+**Coordinate units** — `.xyz` files do not say whether they are in feet or
+metres, so BathyModel guesses from the size of the coordinates. Some State Plane
+feet and metre ranges look alike, so when the guess is not certain the log says
+so:
 
-The detected unit is logged and used for the scale readout and scale bar label.
-If the heuristic misfires on an unusual projection, leave the Nominal Grid
-Spacing blank and the edge filter will auto-estimate from the data.
+```
+  Detected survey-feet coordinates
+  ⚠  The file does not state its units and feet is a guess. If the scale looks wrong, set Units.
+```
 
-Z values may be negative (depth below datum) or positive (depth below surface).
-BathyModel detects the sign convention automatically.
+For a single file this only affects the scale readout and scale bar. For a merge
+it affects where the files land, so set **Units** if you know them.
+
+**Depth direction** — Z may be depths (positive down) or elevations (positive
+up). If every value has the same sign the direction is clear. Coastal files with
+both are judged on where most and the largest values lie, and the log warns if
+that is a guess. If the model is upside down, set **Z Values**. BAG, GeoTIFF and
+NOAA files state their direction, so they do not need it.
 
 ### NOAA GeoImage TXT  (`.txt`)
 
@@ -175,7 +188,7 @@ The log confirms detection and conversion:
 
 ```
 ⚑  NOAA GeoImage format detected (lat, lon, depth — comma-delimited)
-✓  Converted: columns remapped (lon, lat, depth) and projected to metres
+✓  Converted: columns remapped (lon, lat, depth), to be projected to metres
 ```
 
 The Nominal Grid Spacing field is cleared automatically when a `.txt` file is
@@ -192,7 +205,7 @@ file separately.
 ```
 ⚑  PDF detected — extracting embedded sounding file ...
 ✓  Extracted: H13541_Depths.txt
-✓  Converted: columns remapped (lon, lat, depth) and projected to metres
+✓  Converted: columns remapped (lon, lat, depth), to be projected to metres
 ```
 
 **Note:** PDF support requires the `pypdf` library, included in the distributed
@@ -278,6 +291,10 @@ auto-estimate from the data. Cleared automatically for NOAA `.txt`, `.pdf`,
 `.bag`, `.tif`, and `.tiff` files. Used to set the maximum triangle edge
 length filter; too small causes holes at survey boundaries, too large allows
 phantom triangles spanning gaps.
+
+**Units** and **Z Values** — leave on Auto unless the log warns that it is
+guessing. Units applies to `.xyz` files only. Both go back to Auto when you
+choose new files.
 
 **Multi-file mode** — appears automatically when more than one file is
 selected. See [Multi-File Merge](#multi-file-merge) below.
@@ -397,11 +414,25 @@ also becomes available in merge mode.
 
 ### When to use merge
 
-Merge is intended for complementary surveys of the same geographic area —
-for example, a port authority survey of one side of a pier combined with a
-NOAA survey of the channel alongside it. All file formats (`.xyz`, `.txt`,
-`.pdf`, `.bag`, `.tif`) can be mixed in a merge — NOAA and metric formats are
-projected to metres before concatenation.
+Merge is intended for complementary surveys of the same geographic area. The
+files must share a coordinate system:
+
+| Files | Result |
+|---|---|
+| All latitude/longitude (NOAA `.txt`, `.pdf`, most `.bag`, lat/lon `.tif`) | Lined up on a shared origin |
+| All in the same State Plane or UTM zone | Lined up directly; feet and metres are converted to the first file's unit |
+| A mix of lat/lon and State Plane or UTM | Refused, with the files listed |
+| GeoTIFFs in different named coordinate systems | Refused, with the systems listed |
+
+To combine a port authority State Plane survey with NOAA lat/lon data, convert
+one of them first in GIS software. BathyModel does not check vertical datums, so
+surveys measured from different ones (such as MLLW and NAVD88) will show a step.
+
+### Where surveys overlap
+
+The shallowest survey wins. A point is dropped if it lies below another survey's
+surface at that position, and each survey keeps its own resolution. This also
+means a detailed survey is hidden where a coarser one is shallower.
 
 ### Overlap warning
 
@@ -410,7 +441,7 @@ BathyModel warns that the surveys may be from different time periods of the
 same location rather than adjacent areas:
 
 ```
-  ⚠  Large overlap detected (55% of smaller survey)
+  ⚠  Large overlap detected between files 1 and 2 (55% of smaller survey)
      Shoal bias applied in overlap zone — if surveys are from
      different time periods, consider processing separately
 ```
@@ -420,8 +451,8 @@ correct for adjacent surveys but may blend time-series data in unexpected ways.
 
 ### Coordinate compatibility check
 
-Before merging, BathyModel checks that all selected files have bounding boxes
-that overlap or abut within a 5,000-unit tolerance. If any file appears to be
+Before merging, BathyModel checks that each file overlaps another one or lies
+within 5,000 units (feet or metres) of it. If any file appears to be
 from a different geographic area or coordinate system, a warning dialog appears:
 
 ```
@@ -440,11 +471,13 @@ produce a distorted or empty model.
 Merging 2 files:
   [1] AEW_20240628_POSF_FishermansWharf_3x3_depth.xyz  (122,292 pts)
   [2] CDIM_20250219_POSF_Pier45_15x15_ShoalBias.xyz  (2,879 pts)
-  Coordinate check: compatible (X overlap: 1168 ft, Y overlap: 988 ft)
-  Combined: 125,171 points
+  Coordinate check: compatible
+  [1] thinned: 122,292 → ... pts
+  Overlap: ... deeper points dropped where surveys overlap
+  Combined: ... points
 
 Loading <2-file merge> ...
-  125,171 points   Z ∈ [0.01, 59.60] ft
+  ... points   Elevation -59.60 to -0.01 ft
   ...
 ```
 
@@ -497,7 +530,7 @@ A typical successful run produces output like this:
 ```
 Loading CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.xyz ...
   Detected survey-feet coordinates
-  2,879 points   Z ∈ [0.01, 29.30] ft
+  2,879 points   Elevation -29.30 to -0.01 ft
   Footprint : 121.0 × 200.0 mm
   Scale     : 1 mm = 47.2 ft  (1 : 566)
   Z range   : 5.0 – 8.7 mm  (×3.0 exaggeration)
@@ -556,7 +589,7 @@ Loading H13541_MB_VR_MLLW_1of1.bag ...
 ✓  Supergrid: 512 × 512 cells   native resolution: 2.0 m
    Reading refinement layers ...
    Reconstructed: 4,218,903 points from 89,241 non-empty cells
-  4,218,903 points   Z ∈ [-56.42, -1.10] m
+  4,218,903 points   Elevation -56.42 to -1.10 m
   Footprint : 145.0 × 200.0 mm
   Scale     : 1 mm = 75.4 m  (1 : 75,400)
   Z range   : 5.0 – 13.2 mm  (×3.0 exaggeration)
@@ -668,21 +701,22 @@ rasterio for broader format compatibility.
 
 **Scale bar shows wrong units (ft instead of m)**
 
-BathyModel auto-detects coordinate units from the XY range. If a metric survey
-uses a state-plane-style coordinate system with large easting values (> 1.1M),
-it may be tagged as feet. The model geometry is unaffected — only the scale
-bar label and scale readout are wrong. Check the log for the detected unit:
-```
-  Detected metric coordinates (UTM/projected metres)
-  Detected survey-feet coordinates
-```
+The file does not state its units and the guess was wrong. Set **Units** to
+Metres or Feet and run again.
+
+**Model is upside down**
+
+Set **Z Values** to Depths or Elevations and run again.
 
 **Coordinate compatibility warning on merge**
 
 The selected files may be from different areas or in different coordinate
-systems. Verify that all files cover the same geographic region. NOAA `.txt`,
-`.pdf`, `.bag`, and `.tif` files are projected to metres before the
-compatibility check, so they can be safely merged with other metric files.
+systems. Verify that all files cover the same geographic region, and that
+**Units** is right for any `.xyz` files.
+
+**"These files cannot be lined up"**
+
+See [When to use merge](#when-to-use-merge).
 
 ---
 
@@ -721,7 +755,8 @@ which must stay next to it:
 |---|---|
 | `config.py` | Model settings and defaults |
 | `readers\` | One reader per file format |
-| `survey.py`, `merge.py` | Point cloud, multi-file merge |
+| `survey.py`, `interpret.py` | Point cloud; feet or metres, depths or elevations |
+| `merge.py` | Multi-file merge |
 | `surface.py`, `solid.py`, `markings.py`, `tiling.py` | Model geometry |
 | `export.py` | STL writing |
 | `pipeline.py` | Runs the steps in order; no interface code |

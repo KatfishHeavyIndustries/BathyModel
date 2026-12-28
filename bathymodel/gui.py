@@ -9,7 +9,7 @@ import os
 import re
 import threading
 
-from .config import EDGE_FACTOR, Settings
+from .config import EDGE_FACTOR, InputError, Settings
 from .paths import get_base_dir, get_data_dir
 from .pipeline import run, run_merged
 
@@ -17,6 +17,10 @@ from .pipeline import run, run_merged
 # ── embedded icon (base64) ───────────────────────────────────────────────────
 _ICON_B64 = "AAABAAEAEBAAAAAAIAB5AwAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAA0BJREFUeJxdk1FMW2Ucxc/3fe0tt6XdljFHTBSLsAzHOgtOYE0fZLIsPPC23gfiWEhcyMgeTZxmybKYTHxtXGcXEvukK5psRs3MIspkJbJ0DwIPQtc61pYsA1JvKXCv/b6/DwLBnafzcH4nOQ+HYUvJZFJEIhEJABcvXDj9akNDj67rTUIImKaZyReL96LR6N0XszswAIyMjISTX32depRO0/LzZbIti0zTpJWVFXo4PU3fjn2Tunzpcng3s2M+u3bt7M0v4iqfz9PS0pIqFArVhYUFSUQyl8tV19bW1NzsHI0lk+qTq1fPbrPcMAw5ODjY9e6pUwlJCjMzMzIej7NMJiNisRi3bZsnEgmRyWTYne/uyKbmZrzT3Z0YPn++yzAMyYnI8fbx49FgWxv27N2risWiKJVKCIVCUEpBCAFd1+F0OiGEEC6XS50IhfBme3uUiBx8eGjoZCAQaAegXJom0uk06uvrIYSAZVmQUkJKCSICANi2LQCoo4FA+/DQ0Enu9zf2+v1+AkCapmFychKdnZ0AACEENE1DbW3tTsGW6DW/nxr8jb281udtdHs8DAArl8soFAro6OgAAKyursIwDIyOjsLr9UJKCcYYADCPx8N8Pm8j313rdDrBOYdpmgAAXdfR39+PYDAI27bB+f/iAABumuVspVL5b0KNjjeOHMGvExOQBGi6G319fTgWDGLTsgDOUVUEAFSpVMg0y1n+JJf9cTGXZQAYXzfRHQ7hj0dpCAa4/lkHlA21vgYHZ3BULexzEACwxVyWPf0r9wP//MaNn6dn/0yPl8C/L3vkK2+FYcKJsfllpA/34npe4LFyw5KElQPNiC175C+rxH+fm09HY7FxBsbQ8P6VLtHzXqrEdXpZk2qzsi5K5IAkYH/dfpSKeRw6uA9P/96QVV8drzGfM2s8eaJ48+Mpx5lbt8RYJDIV8PkGeKD7S1V3WLj1TXJXLaWqVeZ2ADUHXyLT6eLuA3sEe/aExMOfBnLxj6bObP9h2xw9dynccn0i1Xp7kYL3N6ntQZWCv9kUnNig1tuL1BK7n2o590F4N8N2XVJg66KHBj48Ta+39jDd18QByA0zwx7P3ptPfHr3xey/lGST0byGBlMAAAAASUVORK5CYII="
 # ─────────────────────────────────────────────────────────────────────────────
+
+
+_UNITS    = {'Auto': 'auto', 'Feet': 'ft', 'Metres': 'm'}
+_Z_VALUES = {'Auto': 'auto', 'Depths': 'depth', 'Elevations': 'elevation'}
 
 
 def label_from_stem(stem):
@@ -136,9 +140,23 @@ def launch_gui():
             ttk.Label(fr, text="(survey coordinate units — blank = auto-estimate)").grid(
                 row=1, column=2, columnspan=2, sticky="w", **pad)
 
+            self._units_var = tk.StringVar(value="Auto")
+            self._z_var     = tk.StringVar(value="Auto")
+            for row, text, var, choices, hint in (
+                    (2, "Units:", self._units_var, _UNITS,
+                     "(for .xyz files; other formats state their own)"),
+                    (3, "Z Values:", self._z_var, _Z_VALUES,
+                     "(Depths = positive down, Elevations = positive up)")):
+                ttk.Label(fr, text=text, width=LABEL_W, anchor="w").grid(
+                    row=row, column=0, sticky="w", **pad)
+                ttk.Combobox(fr, textvariable=var, values=list(choices), width=12,
+                             state="readonly").grid(row=row, column=1, sticky="w", **pad)
+                ttk.Label(fr, text=hint).grid(
+                    row=row, column=2, columnspan=2, sticky="w", **pad)
+
             # Merge / batch toggle — hidden until >1 file selected
             self._merge_frame = ttk.Frame(fr)
-            self._merge_frame.grid(row=2, column=0, columnspan=4, sticky="w", **pad)
+            self._merge_frame.grid(row=4, column=0, columnspan=4, sticky="w", **pad)
             self._merge_frame.grid_remove()
             ttk.Label(self._merge_frame, text="Multi-file mode:", width=LABEL_W, anchor="w").grid(
                 row=0, column=0, sticky="w")
@@ -325,6 +343,9 @@ def launch_gui():
             if not paths:
                 return
             self._queue = list(paths)
+            # These describe one survey, so never carry them over to the next
+            self._units_var.set("Auto")
+            self._z_var.set("Auto")
             stl_dir = get_data_dir('STL Files')
             os.makedirs(stl_dir, exist_ok=True)
             if len(paths) == 1:
@@ -476,6 +497,8 @@ def launch_gui():
                 recess_mm        = float(self.param_vars["recess_mm"].get()),
                 font_pt          = int(self.param_vars["font_pt"].get()),
                 edge_factor      = float(self.param_vars["edge_factor"].get()),
+                units            = _UNITS[self._units_var.get()],
+                z_values         = _Z_VALUES[self._z_var.get()],
                 scale_bar        = bool(self._scale_bar_var.get()),
                 min_resolution_m = float(maxres) if maxres else None,
                 tile_mm          = (float(self._tile_size_var.get()) if self._tile_size_var.get().strip() else 190.0)
@@ -522,6 +545,8 @@ def launch_gui():
                             'triangles': result.triangles,
                         })
                         gui_log(f"✓ {os.path.basename(stl)}")
+                    except InputError as e:
+                        gui_log(f"ERROR on {os.path.basename(xyz)}: {e}")
                     except Exception as e:
                         import traceback
                         gui_log(f"ERROR on {os.path.basename(xyz)}: {e}\n"
@@ -564,6 +589,8 @@ def launch_gui():
                 gui_log(f"\n✓ Done — merge complete.")
                 self._last_output = out_stl
                 self.after(0, lambda: self.open_btn.configure(state="normal"))
+            except InputError as e:
+                gui_log(f"ERROR: {e}")
             except Exception as e:
                 gui_log(f"ERROR: {e}\n{traceback.format_exc()}")
             finally:

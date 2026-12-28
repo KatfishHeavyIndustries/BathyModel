@@ -9,7 +9,7 @@ from .xyz import read_xyz
 
 
 def load_survey(filepath, log=lambda _: None, min_resolution_m=None):
-    """Load any supported survey file and return a Survey."""
+    """Load any supported survey file and return a Survey, as the file states it."""
     name = filepath.lower()
     if name.endswith(('.tif', '.tiff')):
         return read_geotiff(filepath, log=log, min_resolution_m=min_resolution_m)

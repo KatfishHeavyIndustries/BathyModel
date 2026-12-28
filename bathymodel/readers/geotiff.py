@@ -4,7 +4,7 @@
 
 import numpy as np
 
-from ..survey import Survey, project_lonlat_to_meters
+from ..survey import Survey
 
 
 def read_geotiff_pil(filepath, log, min_resolution_m=None):
@@ -70,12 +70,12 @@ def read_geotiff_pil(filepath, log, min_resolution_m=None):
     log(f"✓  {int(np.sum(nodata_mask)):,} valid cells loaded (PIL reader)")
 
     # Heuristic: if coordinates look geographic, project to metres
-    if abs(origin_x) <= 180 and abs(origin_y) <= 90:
+    lonlat = abs(origin_x) <= 180 and abs(origin_y) <= 90
+    if lonlat:
         log("   Geographic CRS detected — projecting to metres")
         log("   (install rasterio for proper CRS handling: pip install rasterio)")
-        xs_raw, ys_raw = project_lonlat_to_meters(xs_raw, ys_raw)
 
-    return Survey(xs_raw, ys_raw, zs, "m")
+    return Survey(xs_raw, ys_raw, zs, "m", z_is="elevation", lonlat=lonlat)
 
 
 def read_geotiff(filepath, log=lambda _: None, min_resolution_m=None):
@@ -130,10 +130,7 @@ def read_geotiff(filepath, log=lambda _: None, min_resolution_m=None):
     ys_raw = np.array(ys_raw)
     zs     = data[mask]
 
-    if crs and crs.is_geographic:
-        x, y = project_lonlat_to_meters(xs_raw, ys_raw)
-    else:
-        x, y = xs_raw, ys_raw
-
     log(f"✓  {int(np.sum(mask)):,} valid cells loaded")
-    return Survey(x, y, zs, "m")
+    return Survey(xs_raw, ys_raw, zs, "m", z_is="elevation",
+                  lonlat=bool(crs and crs.is_geographic),
+                  crs=crs.to_string() if crs else None)

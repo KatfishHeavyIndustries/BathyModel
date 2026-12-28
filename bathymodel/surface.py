@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial import Delaunay, KDTree
 
-from .config import EDGE_FACTOR, MAX_DIM_MM
+from .config import EDGE_FACTOR, MAX_DIM_MM, InputError
 
 
 @dataclass
@@ -20,18 +20,14 @@ class ModelPoints:
 
 
 def scale_to_model(survey, base_mm, z_exag, log=print):
-    """Fit the survey to MAX_DIM_MM and convert depth to print height."""
+    """Fit the survey to MAX_DIM_MM and convert elevation to print height."""
     x, y, z = survey.x, survey.y, survey.z
     xy_span = max(x.max() - x.min(), y.max() - y.min())
     scale   = MAX_DIM_MM / xy_span
     xn = (x - x.min()) * scale
     yn = (y - y.min()) * scale
 
-    if np.median(z) >= 0:
-        z_height = (z.max() - z) * scale * z_exag
-    else:
-        z_height = (z - z.min()) * scale * z_exag
-    zn = z_height + base_mm
+    zn = (z - z.min()) * scale * z_exag + base_mm
 
     log(f"  Footprint : {xn.max():.1f} × {yn.max():.1f} mm")
     _real_per_mm = 1.0 / scale
@@ -128,6 +124,6 @@ def triangulate(pts, nom_ft=None, coord_unit="ft", is_merge=False,
     good = s[np.maximum(np.maximum(e01, e12), e20) <= max_edge]
     log(f"  {len(s):,} → {len(good):,} triangles after filter")
     if not len(good):
-        raise ValueError("The edge filter removed every triangle. "
+        raise InputError("The edge filter removed every triangle. "
                          "Increase Edge Filter or Nominal Grid Spacing.")
     return good

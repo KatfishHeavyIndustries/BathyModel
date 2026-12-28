@@ -24,7 +24,8 @@ Optimised for facility-level surveys (individual piers, berths, slips).
 Not intended for portfolio or city-scale datasets.
 
 Usage (CLI):
-    python BathyModel.py input.xyz "Label Text" output.stl [nominal_spacing_ft]
+    python BathyModel.py input.xyz "Label Text" output.stl [nominal_spacing]
+        [--units auto|ft|m] [--z-values auto|depth|elevation]
 
 Usage (GUI):
     python BathyModel.py

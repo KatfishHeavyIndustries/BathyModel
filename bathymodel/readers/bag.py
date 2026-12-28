@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from ..survey import Survey, project_lonlat_to_meters
+from ..survey import Survey
 
 
 def read_vr_bag(filepath, log=print, min_resolution_m=None):
@@ -169,10 +169,8 @@ def read_vr_bag(filepath, log=print, min_resolution_m=None):
     ys_arr = np.concatenate(ys)
     zs_arr = np.concatenate(zs)
 
-    # Project to metres if coordinates are geographic
-    if west is not None and abs(west) <= 180:
-        xs_arr, ys_arr = project_lonlat_to_meters(xs_arr, ys_arr)
-    return Survey(xs_arr, ys_arr, zs_arr, "m")
+    return Survey(xs_arr, ys_arr, zs_arr, "m", z_is="elevation",
+                  lonlat=west is not None and abs(west) <= 180)
 
 
 def read_bag_supergrid(filepath, log=lambda _: None):
@@ -279,12 +277,7 @@ def read_bag_supergrid(filepath, log=lambda _: None):
     z_pts   = elev[mask].astype(float)
 
     # Determine if geographic (lat/lon) or already projected
-    if abs(west) <= 180 and abs(south) <= 90:
-        x, y = project_lonlat_to_meters(lon_pts, lat_pts)
-        coord_unit = "m"
-    else:
-        x, y       = lon_pts, lat_pts
-        coord_unit = "m"   # projected BAGs are always metric
+    lonlat = abs(west) <= 180 and abs(south) <= 90   # projected BAGs are always metric
 
     variant = "Variable Resolution (VR) — supergrid only" if is_vr else "Standard"
     log(f"⚑  BAG format detected — {variant}")
@@ -298,7 +291,7 @@ def read_bag_supergrid(filepath, log=lambda _: None):
     log(f"✓  Supergrid: {rows} × {cols} cells   approx. resolution: {res_m:.0f} m")
     log(f"   Valid soundings: {int(np.sum(mask)):,}")
 
-    return Survey(x, y, z_pts, coord_unit)
+    return Survey(lon_pts, lat_pts, z_pts, "m", z_is="elevation", lonlat=lonlat)
 
 
 def read_bag(filepath, log=lambda _: None, min_resolution_m=None):

@@ -17,6 +17,10 @@ FONT_PT     = 14     # label font size (pt) — DejaVu Sans Bold
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+class InputError(ValueError):
+    """A problem with the files or settings that the user can fix. Shown as is."""
+
+
 @dataclass(frozen=True)
 class Settings:
     """Everything the user can adjust about a model, independent of its input files."""
@@ -31,15 +35,21 @@ class Settings:
     tile_pins:            bool  = True
     tile_pin_diameter_mm: float = 3.0
     edge_factor:          float = EDGE_FACTOR
+    units:                str   = 'auto'    # .xyz coordinates: auto, ft or m
+    z_values:             str   = 'auto'    # auto, depth or elevation
     cell_mm:              float = CELL_MM
 
     def validate(self):
-        """Raise ValueError for settings that cannot make a printable model."""
+        """Raise InputError for settings that cannot make a printable model."""
         if self.base_mm <= 0:
-            raise ValueError("Base thickness must be greater than 0 mm.")
+            raise InputError("Base thickness must be greater than 0 mm.")
         if not 0 <= self.recess_mm < self.base_mm:
-            raise ValueError(
+            raise InputError(
                 f"Text recess depth ({self.recess_mm} mm) must be less than the "
                 f"base thickness ({self.base_mm} mm), or it would cut through the model.")
         if self.edge_factor <= 0:
-            raise ValueError("Edge filter must be greater than 0.")
+            raise InputError("Edge filter must be greater than 0.")
+        if self.units not in ('auto', 'ft', 'm'):
+            raise InputError("Units must be auto, ft or m.")
+        if self.z_values not in ('auto', 'depth', 'elevation'):
+            raise InputError("Z values must be auto, depth or elevation.")

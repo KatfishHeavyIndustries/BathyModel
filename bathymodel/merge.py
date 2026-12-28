@@ -3,52 +3,94 @@
 """Combine several survey files into one point cloud."""
 
 import os
+from dataclasses import replace
 
 import numpy as np
+from scipy.interpolate import LinearNDInterpolator
+from scipy.spatial import KDTree
 
-from .config import CELL_MM, MAX_DIM_MM
+from .config import CELL_MM, MAX_DIM_MM, InputError
+from .interpret import convert_unit, interpret
 from .readers import load_survey
-from .surface import highest_per_cell
-from .survey import Survey
+from .surface import estimate_spacing, highest_per_cell
+from .survey import project_lonlat
+
+_COVER_FACTOR = 1.5   # a survey covers ground within this × its point spacing
 
 
-def _overlap(bounds):
-    x_overlap = max(0, min(b[1] for b in bounds) - max(b[0] for b in bounds))
-    y_overlap = max(0, min(b[3] for b in bounds) - max(b[2] for b in bounds))
-    return x_overlap, y_overlap
+def _gap(a, b):
+    """X and Y distance between two bounding boxes; 0 where they overlap."""
+    return (max(0.0, max(a[0], b[0]) - min(a[1], b[1])),
+            max(0.0, max(a[2], b[2]) - min(a[3], b[3])))
+
+
+def _overlap(a, b):
+    """X and Y extent shared by two bounding boxes."""
+    return (max(0.0, min(a[1], b[1]) - max(a[0], b[0])),
+            max(0.0, min(a[3], b[3]) - max(a[2], b[2])))
 
 
 def check_coordinate_compatibility(surveys, tolerance=5000, log=lambda _: None):
     """
-    Verify that the surveys' bounding boxes overlap or abut within *tolerance*
-    coordinate units.  Returns (compatible: bool, message: str).
+    Verify that every survey overlaps or abuts another within *tolerance*
+    coordinate units, so that together they form one group.
+    Returns (compatible: bool, message: str).
     Also warns when overlap is large enough to suggest same-area surveys.
     """
-    bounds = [s.bounds for s in surveys]
-
-    ref = bounds[0]
-    for i, b in enumerate(bounds[1:], 1):
-        x_gap = max(0.0, max(ref[0], b[0]) - min(ref[1], b[1]))
-        y_gap = max(0.0, max(ref[2], b[2]) - min(ref[3], b[3]))
-        if x_gap > tolerance or y_gap > tolerance:
+    bounds  = [s.bounds for s in surveys]
+    grouped, waiting = [0], list(range(1, len(bounds)))
+    while waiting:
+        near = [i for i in waiting
+                if any(max(_gap(bounds[i], bounds[j])) <= tolerance for j in grouped)]
+        if not near:
+            i = waiting[0]
+            x_gap, y_gap = min((_gap(bounds[i], bounds[j]) for j in grouped), key=max)
             return False, (
                 f"File {i+1} coordinates appear incompatible — "
                 f"X gap: {x_gap:.0f}, Y gap: {y_gap:.0f}. "
                 f"Files may be in different coordinate systems or areas."
             )
+        grouped += near
+        waiting = [i for i in waiting if i not in near]
 
-    # ── Overlap warning ───────────────────────────────────────────────────────
-    x_overlap, y_overlap = _overlap(bounds)
-    overlap_area  = x_overlap * y_overlap
-    smaller_area  = min((b[1] - b[0]) * (b[3] - b[2]) for b in bounds)
-    overlap_fraction = overlap_area / smaller_area if smaller_area > 0 else 0
-
-    if overlap_fraction > 0.20:
-        log(f"  ⚠  Large overlap detected ({overlap_fraction:.0%} of smaller survey)")
-        log(f"     Shoal bias applied in overlap zone — if surveys are from")
-        log(f"     different time periods, consider processing separately")
-
+    for i, a in enumerate(bounds):
+        for j, b in enumerate(bounds[:i]):
+            smaller = min((q[1] - q[0]) * (q[3] - q[2]) for q in (a, b))
+            share   = np.prod(_overlap(a, b)) / smaller if smaller > 0 else 0
+            if share > 0.20:
+                log(f"  ⚠  Large overlap detected between files {j+1} and {i+1} "
+                    f"({share:.0%} of smaller survey)")
+                log("     Shoal bias applied in overlap zone — if surveys are from")
+                log("     different time periods, consider processing separately")
     return True, "compatible"
+
+
+def _to_common_coordinates(surveys, names, log):
+    """Put every survey on one origin and unit, or explain why that is impossible."""
+    lonlat = [s.lonlat for s in surveys]
+    if any(lonlat) and not all(lonlat):
+        def listing(flag):
+            return ', '.join(n for n, geo in zip(names, lonlat) if geo is flag)
+        raise InputError(
+            "These files cannot be lined up, so they were not merged.\n"
+            f"  Latitude/longitude: {listing(True)}\n"
+            f"  Projected (State Plane, UTM): {listing(False)}\n"
+            "Convert them to one coordinate system first, or process them separately.")
+    if all(lonlat):
+        b = np.array([s.bounds for s in surveys])
+        origin = ((b[:, 0].min() + b[:, 1].max()) / 2, (b[:, 2].min() + b[:, 3].max()) / 2)
+        return [project_lonlat(s, origin) for s in surveys]
+
+    systems = {s.crs for s in surveys if s.crs}
+    if len(systems) > 1:
+        raise InputError(
+            "These files use different coordinate systems, so they were not merged:\n"
+            + '\n'.join(f"  {n}: {s.crs}" for n, s in zip(names, surveys) if s.crs))
+    unit = surveys[0].coord_unit
+    for i, s in enumerate(surveys):
+        if s.coord_unit != unit:
+            log(f"  [{i+1}] converted from {s.coord_unit} to {unit}")
+    return [convert_unit(s, unit) for s in surveys]
 
 
 def _thin_to_own_scale(s):
@@ -58,28 +100,62 @@ def _thin_to_own_scale(s):
     Using the combined scale would map 15ft pier spacing to sub-1mm and
     discard 80% of pier points.
     """
-    x, y, z = s.x, s.y, s.z
-    own_span  = max(x.max() - x.min(), y.max() - y.min())
+    own_span  = max(s.x.max() - s.x.min(), s.y.max() - s.y.min())
     own_scale = MAX_DIM_MM / own_span if own_span > 0 else 1.0
-    keep = highest_per_cell((x - x.min()) * own_scale, (y - y.min()) * own_scale,
-                            z, CELL_MM)
-    return Survey(x[keep], y[keep], z[keep], s.coord_unit)
+    return s.take(highest_per_cell((s.x - s.x.min()) * own_scale,
+                                   (s.y - s.y.min()) * own_scale, s.z, CELL_MM))
 
 
-def merge_surveys(file_list, log=print, confirm=lambda message: True):
+def _shoalest_where_overlapping(surveys):
     """
-    Load, thin and concatenate several files into one Survey.
+    Drop each point that lies below another survey's surface, so the shallowest
+    survey wins wherever they overlap and each keeps its own resolution.
+    Where two surveys agree exactly, the earlier file's points are kept.
+    """
+    shared = np.array([s.bounds for s in surveys]).mean(axis=0)
+    xy = [np.column_stack([s.x - shared[0], s.y - shared[2]]) for s in surveys]
+    keep = [np.ones(len(s), dtype=bool) for s in surveys]
+    for j, other in enumerate(surveys):
+        if len(other) < 4:
+            continue
+        surface = tree = None
+        for i, s in enumerate(surveys):
+            if i == j or max(_gap(s.bounds, other.bounds)) > 0:
+                continue
+            if surface is None:
+                surface = LinearNDInterpolator(xy[j], other.z)
+                tree    = KDTree(xy[j])
+                reach   = _COVER_FACTOR * estimate_spacing(xy[j])
+            theirs  = surface(xy[i])   # NaN outside the other survey
+            covered = np.isfinite(theirs) & (tree.query(xy[i])[0] <= reach)
+            tie     = 1e-6 if j < i else -1e-6
+            keep[i] &= ~(covered & (s.z < theirs + tie))
+    return [s.take(k) for s, k in zip(surveys, keep)]
+
+
+def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
+    """
+    Load, align, thin and combine several files into one Survey.
 
     confirm : called with a message when the files look incompatible.
               Return False to cancel, in which case merge_surveys returns None.
+    Raises InputError when the files' coordinate systems cannot be combined.
     """
     log(f"Merging {len(file_list)} files:")
+    names   = [os.path.basename(f) for f in file_list]
     surveys = []
     for i, fpath in enumerate(file_list):
-        s = load_survey(fpath, log=log)
+        s = load_survey(fpath, log=log, min_resolution_m=settings.min_resolution_m)
+        s = interpret(s, settings.units, settings.z_values, merging=True, log=log)
         surveys.append(s)
-        log(f"  [{i+1}] {os.path.basename(fpath)}  ({len(s):,} pts)")
-    coord_unit = surveys[0].coord_unit
+        log(f"  [{i+1}] {names[i]}  ({len(s):,} pts)")
+    surveys = _to_common_coordinates(surveys, names, log)
+
+    ok, msg = check_coordinate_compatibility(surveys, log=log)
+    if ok:
+        log("  Coordinate check: compatible")
+    elif not confirm(msg):
+        return None
 
     thinned = []
     for i, s in enumerate(surveys):
@@ -87,19 +163,14 @@ def merge_surveys(file_list, log=print, confirm=lambda message: True):
         thinned.append(t)
         if len(t) < len(s):
             log(f"  [{i+1}] thinned: {len(s):,} → {len(t):,} pts")
+    kept    = _shoalest_where_overlapping(thinned)
+    dropped = sum(map(len, thinned)) - sum(map(len, kept))
+    if dropped:
+        log(f"  Overlap: {dropped:,} deeper points dropped where surveys overlap")
 
-    ok, msg = check_coordinate_compatibility(surveys, log=log)
-    if ok:
-        x_ov, y_ov = _overlap([s.bounds for s in surveys])
-        log(f"  Coordinate check: compatible "
-            f"(X overlap: {x_ov:.0f} {coord_unit}, "
-            f"Y overlap: {y_ov:.0f} {coord_unit})")
-    elif not confirm(msg):
-        return None
-
-    merged = Survey(np.concatenate([t.x for t in thinned]),
-                    np.concatenate([t.y for t in thinned]),
-                    np.concatenate([t.z for t in thinned]),
-                    coord_unit)
+    merged = replace(surveys[0],
+                     x=np.concatenate([s.x for s in kept]),
+                     y=np.concatenate([s.y for s in kept]),
+                     z=np.concatenate([s.z for s in kept]))
     log(f"  Combined: {len(merged):,} points\n")
     return merged

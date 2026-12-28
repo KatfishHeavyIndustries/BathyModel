@@ -48,7 +48,7 @@ def test_xyz_reader_header_extra_column_and_bad_row(tmp_path):
     surveys.utm_csv(src)
     log = []
     s = load_survey(src, log=log.append)
-    assert s.coord_unit == 'm'
+    assert s.coord_unit is None and s.z_is is None   # the file does not say
     assert np.isfinite(s.z).all() and len(s) == len(surveys.cloud(30, 30, 2))
     assert '  Skipped header row' in log
     assert '  Skipped 1 invalid/blank rows' in log

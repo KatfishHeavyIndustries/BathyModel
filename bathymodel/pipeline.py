@@ -9,10 +9,12 @@ from typing import List
 from .config import Settings
 from .export import mesh_check, write_stl
 from .markings import layout_markings
+from .interpret import interpret
 from .merge import merge_surveys
 from .readers import load_survey
 from .solid import build_solid, recess_cells, solid_triangles, surface_outline
 from .surface import scale_to_model, thin_points, triangulate
+from .survey import project_lonlat
 from .tiling import tile_model
 
 
@@ -28,6 +30,7 @@ def run(input_file, label, out_file, settings=Settings(), log=print):
     log(f"Loading {input_file} ...")
     survey = load_survey(input_file, log=log,
                          min_resolution_m=settings.min_resolution_m)
+    survey = project_lonlat(interpret(survey, settings.units, settings.z_values, log=log))
     return _convert(survey, label, out_file, settings, log)
 
 
@@ -38,7 +41,7 @@ def run_merged(file_list, label, out_file, settings=Settings(), log=print,
     Returns None if confirm() declines incompatible files (see merge_surveys).
     """
     settings.validate()
-    survey = merge_surveys(file_list, log=log, confirm=confirm)
+    survey = merge_surveys(file_list, settings, log=log, confirm=confirm)
     if survey is None:
         return None
     log(f"Loading <{len(file_list)}-file merge> ...")
@@ -47,7 +50,7 @@ def run_merged(file_list, label, out_file, settings=Settings(), log=print,
 
 def _convert(survey, label, out_file, settings, log, is_merge=False):
     log(f"  {len(survey):,} points   "
-        f"Z ∈ [{survey.z.min():.2f}, {survey.z.max():.2f}] {survey.coord_unit}")
+        f"Elevation {survey.z.min():.2f} to {survey.z.max():.2f} {survey.coord_unit}")
 
     # ── Surface ───────────────────────────────────────────────────────────────
     pts = scale_to_model(survey, settings.base_mm, settings.z_exag, log=log)

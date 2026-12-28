@@ -7,24 +7,6 @@ import numpy as np
 from ..survey import Survey
 
 
-def detect_xy_coord_unit(x, y):
-    """
-    Heuristic coordinate unit detection for plain XYZ files that carry no CRS metadata.
-
-    UTM projected coordinates always have easting in [~100k, ~900k] and northing
-    in the millions. US state-plane FEET surveys always have easting well above
-    1,000,000 ft. This lets us distinguish the two most common cases reliably.
-
-    Returns 'm' or 'ft'.
-    """
-    x_med = float(np.median(np.abs(x)))
-    y_med = float(np.median(np.abs(y)))
-    # UTM signature: easting 80k-1.1M, northing > 1.5M
-    if 80_000 <= x_med <= 1_100_000 and y_med > 1_500_000:
-        return 'm'
-    return 'ft'
-
-
 def read_xyz(filepath, log=lambda _: None):
     with open(filepath) as f:
         first_line = f.readline().strip()
@@ -54,10 +36,4 @@ def read_xyz(filepath, log=lambda _: None):
     if n_bad:
         log(f"  Skipped {n_bad:,} invalid/blank rows")
         pts = pts[valid]
-    x, y, z    = pts[:, 0], pts[:, 1], pts[:, 2]
-    coord_unit = detect_xy_coord_unit(x, y)
-    if coord_unit == 'm':
-        log("  Detected metric coordinates (UTM/projected metres)")
-    else:
-        log("  Detected survey-feet coordinates")
-    return Survey(x, y, z, coord_unit)
+    return Survey(pts[:, 0], pts[:, 1], pts[:, 2])
