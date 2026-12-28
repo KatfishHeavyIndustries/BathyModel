@@ -3,7 +3,9 @@
 """GeoTIFF bathymetry, via rasterio or a Pillow fallback."""
 
 import math
+import os
 import re
+import warnings
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
@@ -16,6 +18,11 @@ from ..survey import METRES_PER_DEGREE, Survey
 _CUDEM_NODATA = -999999
 _MAX_HEIGHT   = 40_000       # beyond any real depth or height, in feet or metres
 _STRIP_CELLS  = 16_000_000   # cells handled at a time
+_MAX_CELLS    = 16_000_000   # bigger grids are reduced; still ~20 cells per mm of model
+
+_NO_POSITION = ("This image does not say where it is on the ground.\n"
+                "If it came with a .tfw file, put that in the same folder, "
+                "with the same name as the image.")
 
 
 @dataclass
@@ -67,6 +74,8 @@ def _describe_rasterio(src):
         return data
 
     t = src.transform
+    if t.is_identity:   # rasterio also looks for a .tfw, so there is none
+        raise InputError(_NO_POSITION)
     lonlat = crs.is_geographic if crs else _looks_lonlat(t.c, t.f)
     return _Raster(
         src.height, src.width, tuple(t)[:6], src.nodata,
@@ -76,17 +85,29 @@ def _describe_rasterio(src):
         _says_heights(src.descriptions[0], wkt), read_rows)
 
 
-def _describe_pillow(img):
+def _world_file(filepath):
+    """The transform in the .tfw beside an image, or None."""
+    stem = os.path.splitext(filepath)[0]
+    for ext in ('.tfw', '.TFW', '.tifw', '.wld'):
+        if os.path.exists(stem + ext):
+            with open(stem + ext) as f:
+                a, d, b, e, x, y = (float(v) for v in f.read().split()[:6])
+            # The file gives the centre of the first cell; we need its corner
+            return a, b, x - (a + b) / 2, d, e, y - (d + e) / 2
+    return None
+
+
+def _describe_pillow(img, filepath):
     tag = getattr(img, 'tag_v2', {}) or {}
 
     # ModelPixelScaleTag = 33550 → (ScaleX, ScaleY, ScaleZ)
     # ModelTiepointTag   = 33922 → (I, J, K, X, Y, Z) per tiepoint
     pixel_scale, tiepoints = tag.get(33550), tag.get(33922)
+    world = None
     if pixel_scale is None or tiepoints is None:
-        raise InputError(
-            "GeoTIFF is missing geotransform tags (33550/33922). "
-            "Install rasterio for full GeoTIFF support:  pip install rasterio"
-        )
+        world = _world_file(filepath)
+        if world is None:
+            raise InputError(_NO_POSITION)
     data = np.array(img)
     if data.ndim == 3:
         data = data[:, :, 0]   # first band
@@ -97,11 +118,14 @@ def _describe_pillow(img):
     epsg = keys.get(3072) or keys.get(2048)
     crs  = f"EPSG:{epsg}" if epsg and epsg < 32767 else None
 
-    dx, dy = float(pixel_scale[0]), float(pixel_scale[1])
-    i, j, x, y = (float(tiepoints[k]) for k in (0, 1, 3, 4))
-    half = 0.5 if keys.get(1025) == 2 else 0.0   # tie point is a cell centre, not a corner
-    left, top = x - (i + half) * dx, y + (j + half) * dy
-    lonlat = keys[1024] == 2 if keys.get(1024) in (1, 2) else _looks_lonlat(left, top)
+    if world:
+        transform = world
+    else:
+        dx, dy = float(pixel_scale[0]), float(pixel_scale[1])
+        i, j, x, y = (float(tiepoints[k]) for k in (0, 1, 3, 4))
+        half = 0.5 if keys.get(1025) == 2 else 0.0   # tie point is a cell centre, not a corner
+        transform = (dx, 0., x - (i + half) * dx, 0., -dy, y + (j + half) * dy)
+    lonlat = keys[1024] == 2 if keys.get(1024) in (1, 2) else _looks_lonlat(transform[2], transform[5])
 
     nodata = tag.get(42113)   # stored as text
     if isinstance(nodata, tuple):
@@ -111,7 +135,7 @@ def _describe_pillow(img):
     except ValueError:
         nodata = None
     unit = {9001: 'm', 9002: 'ft', 9003: 'ft'}
-    return _Raster(data.shape[0], data.shape[1], (dx, 0., left, 0., -dy, top), nodata, crs,
+    return _Raster(data.shape[0], data.shape[1], transform, nodata, crs,
                    lonlat, 'm' if lonlat else unit.get(keys.get(3076)), unit.get(keys.get(4099)),
                    False, lambda first, last: data[first:last].astype(float))
 
@@ -168,6 +192,11 @@ def _to_survey(r, log, min_resolution_m):
         if stride_x > 1 or stride_y > 1:
             log(f"   Max Resolution {min_resolution_m:g} m: shallowest value kept from each "
                 f"{stride_y}×{stride_x} cells")
+    # Without this a 1 m mosaic of a whole bay runs out of memory
+    fit = math.ceil(math.sqrt(r.rows * r.cols / (_MAX_CELLS * stride_x * stride_y)) - 1e-6)
+    if fit > 1:
+        stride_x, stride_y = stride_x * fit, stride_y * fit
+        log(f"   Large grid: shallowest value kept from each {stride_y}×{stride_x} cells")
     col, row, z, z_is = _points(r, stride_x, stride_y)
     if not len(z):
         raise InputError("GeoTIFF contains no valid data cells.")
@@ -198,6 +227,9 @@ def read_geotiff(filepath, log=lambda _: None, min_resolution_m=None):
         from PIL import Image
         log(f"  rasterio is not available ({e}) — using the simpler built-in reader")
         with Image.open(filepath) as img:
-            return _to_survey(_describe_pillow(img), log, min_resolution_m)
-    with rasterio.open(filepath) as src:
+            return _to_survey(_describe_pillow(img, filepath), log, min_resolution_m)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', rasterio.errors.NotGeoreferencedWarning)   # we say so ourselves
+        src = rasterio.open(filepath)
+    with src:
         return _to_survey(_describe_rasterio(src), log, min_resolution_m)

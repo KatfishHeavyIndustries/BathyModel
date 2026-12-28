@@ -280,3 +280,44 @@ def test_pdf_without_soundings_is_explained(tmp_path, attachment):
     w.write(str(tmp_path / 'a.pdf'))
     with pytest.raises(InputError, match='GeoImage'):
         load_survey(str(tmp_path / 'a.pdf'))
+
+
+# ── World files, large grids and files that are not surveys ───────────────────
+
+def test_plain_tif_uses_its_world_file(tmp_path, backend):
+    from PIL import Image
+    Image.fromarray(seabed().astype('f4')).save(tmp_path / 'a.tif')
+    (tmp_path / 'a.tfw').write_text('2.0\n0.0\n0.0\n-2.0\n542587.0\n4205289.0\n')
+    s = load_survey(str(tmp_path / 'a.tif'))
+    assert (s.x.min(), s.y.max()) == (542587, 4205289)   # centre of the first cell
+    assert (s.x.max(), s.y.min()) == (542587 + 48, 4205289 - 58)
+
+
+def test_tif_without_a_position_is_refused(tmp_path, backend):
+    from PIL import Image
+    from bathymodel.config import InputError
+    Image.fromarray(seabed().astype('f4')).save(tmp_path / 'a.tif')
+    with pytest.raises(InputError, match='tfw'):
+        load_survey(str(tmp_path / 'a.tif'))
+
+
+@pytest.mark.parametrize('name, text, message', [
+    ('a.tfw', '1\n0\n0\n-1\n542587\n4205289\n', 'Choose the .tif'),
+    ('a.xyz', '1\n2\n3\n', 'not a survey'), ('a.xyz', 'hello\nworld\n', 'not a survey'),
+    ('a.xyz', '', 'not a survey'), ('a.xyz', '1 2 3\n', 'not a survey')])
+def test_files_that_are_not_surveys_are_explained(tmp_path, name, text, message):
+    from bathymodel.config import InputError
+    (tmp_path / name).write_text(text)
+    with pytest.raises(InputError, match=message):
+        load_survey(str(tmp_path / name))
+
+
+def test_large_geotiff_is_reduced_and_keeps_shoals(tmp_path, backend, monkeypatch):
+    from bathymodel.readers import geotiff
+    z, log = seabed(300, 250), []
+    z[123, 77] = -2.
+    src = write_tif(tmp_path / 'a.tif', z, 2., (5e5, 4.1e6))
+    monkeypatch.setattr(geotiff, '_MAX_CELLS', 5000)
+    s = load_survey(src, log=log.append)
+    assert len(s) <= 5200 and s.z.max() == -2
+    assert any('Large grid' in line for line in log)

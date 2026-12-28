@@ -288,6 +288,12 @@ log warns; set **Z Values** to Elevations if that is wrong.
 **Max Resolution** keeps the shallowest value from each block of cells. It is in
 metres for every file, including lat/lon ones.
 
+**Large files** — grids over 16 million cells are reduced while loading, keeping
+the shallowest value, because the model could not show the extra detail.
+
+**World files** — if the image came with a `.tfw`, keep it in the same folder with
+the same name, and choose the `.tif`.
+
 **rasterio** — recommended (`pip install rasterio`). Without it, a simpler
 built-in reader handles north-up GeoTIFFs, but cannot read rotated grids or
 merge files in different coordinate systems.

@@ -18,6 +18,27 @@ print.**
 
 ---
 
+## CA1B09 BAG, and preparing for a large mosaic (2026-12-28)
+
+**Fixed**
+- Very large GeoTIFFs ran out of memory. They are now reduced while loading,
+  keeping the shallowest value.
+- Choosing a `.tfw`, or a text file that is not a survey, gives a plain message
+  instead of a code traceback. An image with no position is refused; it was
+  modelled as a mirror image before.
+- The simpler GeoTIFF reader also uses `.tfw` files.
+
+**Ran**
+- Test suite: 153 of 153 passed on Python 3.12 and 3.13.
+- `CA1B09_1m.bag` (real, standard, 457,965 soundings): every value and position
+  matches GDAL. Watertight, under 1 second, outline area within 0.5%. Also worked
+  tiled, at 5 m Max Resolution, in the window and in the packaged Linux app.
+- `CentralSFBay_DEM_Mosaic_NAVD88_1M.tfw` was supplied without its image. A made-up
+  20,000 x 16,000 image using it failed at 14 GB before; now 18 seconds, 1.4 GB.
+
+**Not tested:** the real Central SF Bay mosaic. VR BAGs of similar size are not
+reduced automatically; Max Resolution limits them.
+
 ## Slough survey: false seabed over land (2026-12-28)
 
 Tested with `Apr19_bathy_MLLW.xyz`: 2,033,399 points on a 1 m grid along a main
