@@ -1,0 +1,87 @@
+# BathyModel — © Katfish Heavy Industries
+# Licensed under the GNU GPL version 3; see LICENSE.
+"""NOAA GeoImage soundings: plain TXT, or TXT embedded in a PDF."""
+
+import io
+
+import numpy as np
+
+from ..survey import Survey, project_lonlat_to_meters
+
+
+def extract_noaa_from_pdf(pdf_path):
+    """
+    Extract the NOAA sounding data file from a GeoImage PDF attachment.
+    Looks for an embedded file whose name contains 'depth' (case-insensitive)
+    and ends with '.txt'.  Falls back to the first .txt attachment found.
+    Returns the extracted content as a bytes object, or raises ValueError
+    if no suitable attachment is found.
+    """
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise ImportError(
+            "pypdf is required to open NOAA GeoImage PDFs.\n"
+            "Install it with:  pip install pypdf"
+        )
+    reader = PdfReader(pdf_path)
+    attachments = reader.attachments          # dict: name -> [bytes, ...]
+    if not attachments:
+        raise ValueError("No embedded file attachments found in PDF.")
+
+    # Prefer a .txt file with 'depth' in the name
+    candidate = None
+    for name, contents in attachments.items():
+        if name.lower().endswith('.txt'):
+            if 'depth' in name.lower():
+                candidate = (name, contents[0])
+                break
+            if candidate is None:
+                candidate = (name, contents[0])   # fallback: first .txt
+
+    if candidate is None:
+        raise ValueError(
+            "No .txt attachment found in PDF. "
+            "Expected a file like 'H12345_Depths.txt'."
+        )
+    return candidate   # (filename, bytes)
+
+
+def detect_noaa_format(filepath):
+    """
+    Returns True if the file appears to be a NOAA GeoImage TXT sounding file:
+      - comma-delimited
+      - 3 columns
+      - column 0 in plausible CONUS latitude range  (24–50 °N)
+      - column 1 in plausible CONUS longitude range (65–125 °W, stored negative)
+    """
+    try:
+        with open(filepath) as f:
+            first = f.readline().strip()
+        parts = first.split(',')
+        if len(parts) != 3:
+            return False
+        col0, col1 = float(parts[0]), float(parts[1])
+        return 24.0 <= col0 <= 50.0 and -125.0 <= col1 <= -65.0
+    except Exception:
+        return False
+
+
+def _to_survey(pts, log):
+    lat, lon, depth = pts[:, 0], pts[:, 1], pts[:, 2]
+    x, y = project_lonlat_to_meters(lon, lat)
+    log("✓  Converted: columns remapped (lon, lat, depth) and projected to metres")
+    return Survey(x, y, depth, "m")
+
+
+def read_pdf(filepath, log=lambda _: None):
+    log("⚑  PDF detected — extracting embedded sounding file ...")
+    att_name, att_bytes = extract_noaa_from_pdf(filepath)
+    log(f"✓  Extracted: {att_name}")
+    text = att_bytes.decode('utf-8', errors='replace')
+    return _to_survey(np.loadtxt(io.StringIO(text), delimiter=','), log)
+
+
+def read_txt(filepath, log=lambda _: None):
+    log("⚑  NOAA GeoImage format detected (lat, lon, depth — comma-delimited)")
+    return _to_survey(np.loadtxt(filepath, delimiter=','), log)

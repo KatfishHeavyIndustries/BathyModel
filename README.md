@@ -343,7 +343,7 @@ size. As a guide:
 Hardcoded at 3.0× nominal spacing. Controls the triangle edge-length filter
 that removes long boundary triangles at the survey perimeter. If the model has
 large flat fins or skirts extending beyond the survey area, reduce `EDGE_FACTOR`
-in the source to 2.0.
+in `bathymodel\config.py` to 2.0.
 
 ### Auto-thinning
 
@@ -575,7 +575,7 @@ metric BAG or GeoTIFF, which auto-clears the field.
 **Large triangular fins extending beyond the survey boundary**
 
 The edge filter is too permissive. Reduce Nominal Grid Spacing, or if running
-from source, reduce `EDGE_FACTOR` from 3.0 to 2.0.
+from source, reduce `EDGE_FACTOR` in `bathymodel\config.py` from 3.0 to 2.0.
 
 **Very flat model with no visible relief**
 
@@ -698,6 +698,28 @@ pip install numpy scipy pillow pypdf h5py rasterio
 
 rasterio is optional. GeoTIFF files load via the built-in PIL fallback without
 it; rasterio adds full CRS support and is recommended for production builds.
+
+**Source layout:**
+
+`BathyModel.py` is only the launcher. The code is in the `bathymodel\` folder,
+which must stay next to it:
+
+| File | Purpose |
+|---|---|
+| `config.py` | Model settings and defaults |
+| `readers\` | One reader per file format |
+| `survey.py`, `merge.py` | Point cloud, multi-file merge |
+| `surface.py`, `solid.py`, `markings.py`, `tiling.py` | Model geometry |
+| `export.py` | STL writing |
+| `pipeline.py` | Runs the steps in order; no interface code |
+| `cli.py`, `gui.py` | Command line and window |
+
+**Tests:**
+
+```
+pip install pytest
+python -m pytest
+```
 
 **PyInstaller (single-file Windows exe):**
 

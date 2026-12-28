@@ -1,0 +1,33 @@
+# BathyModel — © Katfish Heavy Industries
+# Licensed under the GNU GPL version 3; see LICENSE.
+"""Model settings and their defaults."""
+
+from dataclasses import dataclass
+from typing import Optional
+
+
+# ── parameters ────────────────────────────────────────────────────────────────
+BASE_MM     = 5.0    # flat base thickness under deepest survey point (mm)
+MAX_DIM_MM  = 200.0  # maximum XY footprint dimension (mm)
+Z_EXAG      = 3.0    # vertical exaggeration
+EDGE_FACTOR = 3.0    # edge-length filter multiplier × nominal spacing
+RECESS_MM   = 1.5    # label recess depth into the base (mm)
+CELL_MM     = 1.0    # bottom-face grid cell size (mm)
+FONT_PT     = 14     # label font size (pt) — DejaVu Sans Bold
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Everything the user can adjust about a model, independent of its input files."""
+    nom_ft:               Optional[float] = None   # nominal grid spacing, survey units
+    base_mm:              float = BASE_MM
+    z_exag:               float = Z_EXAG
+    recess_mm:            float = RECESS_MM
+    font_pt:              int   = FONT_PT
+    scale_bar:            bool  = True
+    min_resolution_m:     Optional[float] = None   # GUI "Max Resolution"
+    tile_mm:              Optional[float] = None   # None = no tiling
+    tile_pins:            bool  = True
+    tile_pin_diameter_mm: float = 3.0
+    cell_mm:              float = CELL_MM
