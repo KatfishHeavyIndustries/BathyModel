@@ -19,6 +19,25 @@ print.**
 
 ---
 
+## Offshore San Francisco GeoTIFF, a real large file (2026-12-28)
+
+**Changed:** nothing in the code.
+
+**Ran** on `Bathymetry_OffshoreSanFrancisco.tif` and its `.tfw` (2 m cells, 8,845 x
+8,850, 43 million depths)
+- 10 seconds, 0.9 GB. Watertight. The automatic reduction (3 x 3 cells) kept the
+  right shallowest value in all 3,000 blocks checked, and the shallowest depth in
+  the file, -0.83 m, is exact in the model. Outline area within 0.5%.
+- Model minus survey: 0.14 m median, 99% under 5.1 m. The large differences are
+  expected on steep slopes, as 1 mm of model is 88 m and the shallowest value wins.
+- Also watertight: 4 tiles, 50 m Max Resolution, the reader without rasterio, the
+  window, the packaged Linux app (rebuilt), and a merge with CA1B22 and CA1B09.
+- A copy with its position tags removed gave identical points from the `.tfw` alone,
+  with both readers.
+- Test suite: 162 of 162 passed on Python 3.12 and 3.13.
+
+**Not tested:** the 1 m Central SF Bay mosaic, whose image has not been supplied.
+
 ## CA1B22 and NA1B15 BAGs, and real BAG merges (2026-12-28)
 
 **Fixed**
