@@ -1,0 +1,160 @@
+# BathyModel — © Katfish Heavy Industries
+# Licensed under the GNU GPL version 3; see LICENSE.
+"""Scale, thin and triangulate a survey into the seafloor surface."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.spatial import Delaunay, KDTree, QhullError
+
+from .config import EDGE_FACTOR, MAX_DIM_MM, InputError
+
+_MAX_EDGE_RATIO = 2.5   # median triangle edge / nearest neighbour; 2.4 for random points
+
+
+@dataclass
+class ModelPoints:
+    """Survey points in model space (mm)."""
+    xn: np.ndarray
+    yn: np.ndarray
+    zn: np.ndarray
+    scale: float   # model mm per survey unit
+
+
+def scale_to_model(survey, base_mm, z_exag, log=print):
+    """Fit the survey to MAX_DIM_MM and convert elevation to print height."""
+    x, y, z = survey.x, survey.y, survey.z
+    xy_span = max(x.max() - x.min(), y.max() - y.min())
+    scale   = MAX_DIM_MM / xy_span
+    xn = (x - x.min()) * scale
+    yn = (y - y.min()) * scale
+
+    zn = (z - z.min()) * scale * z_exag + base_mm
+
+    log(f"  Footprint : {xn.max():.1f} × {yn.max():.1f} mm")
+    _real_per_mm = 1.0 / scale
+    _ratio       = _real_per_mm * (1000.0 if survey.coord_unit == "m" else 304.8)
+    log(f"  Scale     : 1 mm = {_real_per_mm:.1f} {survey.coord_unit}  (1 : {int(_ratio):,})")
+    log(f"  Z range   : {base_mm:.1f} – {zn.max():.1f} mm  (×{z_exag} exaggeration)")
+    return ModelPoints(xn, yn, zn, scale)
+
+
+def estimate_spacing(xy, sample=5000):
+    """
+    Median distance from a point to its nearest neighbour.
+    Samples evenly across the whole survey so file order does not matter.
+    """
+    step = max(1, len(xy) // sample)
+    d, _ = KDTree(xy).query(xy[::step], k=2)
+    return float(np.median(d[:, 1]))
+
+
+def highest_per_cell(xn, yn, height, cell):
+    """Indices of the point with the greatest height in each occupied grid cell."""
+    gx = np.floor(xn / cell).astype(np.int64)
+    gy = np.floor(yn / cell).astype(np.int64)
+    order = np.lexsort((-height, gy, gx))
+    gx, gy = gx[order], gy[order]
+    first = np.ones(len(order), dtype=bool)
+    first[1:] = (gx[1:] != gx[:-1]) | (gy[1:] != gy[:-1])
+    return order[first]
+
+
+def thin_points(pts, cell_mm, log=print):
+    """Keep the shallowest point per grid cell."""
+    est_spacing = estimate_spacing(np.column_stack([pts.xn, pts.yn]))
+    if est_spacing < cell_mm:
+        thin_cell = cell_mm
+        log(f"  Auto-thinning: spacing {est_spacing:.3f}mm < {cell_mm}mm — "
+            f"thinning to {thin_cell:.1f}mm grid (shoal bias)")
+    else:
+        thin_cell = est_spacing / 4.0
+
+    keep = highest_per_cell(pts.xn, pts.yn, pts.zn, thin_cell)
+    if len(keep) == len(pts.xn):
+        return pts
+    log(f"  {len(pts.xn):,} → {len(keep):,} points after thinning")
+    return ModelPoints(pts.xn[keep], pts.yn[keep], pts.zn[keep], pts.scale)
+
+
+def _edge_lengths(xy, simplices):
+    """(N,3) edge lengths of each triangle."""
+    corners = xy[simplices]
+    return np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2)
+
+
+def _typical_edge(xy, edges):
+    """
+    Typical distance between neighbouring points, given every triangle edge.
+    Narrow, winding surveys have more edges across the land than along the
+    water, so the answer is held to what the nearest neighbours allow.
+    """
+    return min(float(np.median(edges)), _MAX_EDGE_RATIO * estimate_spacing(xy))
+
+
+def line_spacing(x, y, sample=2000):
+    """
+    Distance between track lines, or None if the points are not on lines.
+
+    On a line, the points around any point are in a straight row. In a grid or
+    swath they spread in all directions, however narrow the survey is. Use the
+    original points: thinning can turn a narrow channel into a single row.
+    """
+    xy   = np.column_stack([x - x.min(), y - y.min()])
+    near = estimate_spacing(xy)
+    if len(xy) < 10 or near == 0:
+        return None
+    centres = xy[::max(1, len(xy) // sample)]
+    d, i    = KDTree(xy).query(centres, k=9)
+    close   = (d <= 2.5 * near)[:, :, None]
+    offset  = (xy[i] - centres[:, None]) * close
+    spread  = np.linalg.eigvalsh(offset.transpose(0, 2, 1) @ offset)
+    enough  = close[:, :, 0].sum(axis=1) >= 3   # the point itself and two others
+    in_row  = spread[:, 0] < 0.05 * spread[:, 1]
+    if not enough.any() or in_row[enough].mean() < 0.5:
+        return None
+    try:
+        edges = _edge_lengths(xy, Delaunay(xy).simplices)
+    except QhullError:   # a single straight line
+        return None
+    across = edges[edges > 3 * near]
+    return float(np.median(across)) if len(across) else None
+
+
+def survey_spacing(original, thinned):
+    """Spacing the edge filter needs for one survey, in survey units."""
+    lines = line_spacing(original.x, original.y)
+    if lines is not None:
+        return lines
+    xy = np.column_stack([thinned.x - thinned.x.min(), thinned.y - thinned.y.min()])
+    if len(xy) < 3:
+        return 0.0
+    try:
+        return _typical_edge(xy, _edge_lengths(xy, Delaunay(xy).simplices))
+    except QhullError:   # all points on one line
+        return estimate_spacing(xy)
+
+
+def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, log=print):
+    """
+    Delaunay mesh with over-long triangles removed. Returns (N,3) vertex indices.
+
+    spacing : point spacing in survey units. Needed for merges and track lines,
+              where the triangles cannot tell a coarse survey from a gap.
+              Estimated from the triangles otherwise.
+    """
+    xy = np.column_stack([pts.xn, pts.yn])
+    log(f"Triangulating {len(xy):,} points ...")
+    s      = Delaunay(xy).simplices
+    edges  = _edge_lengths(xy, s)
+    nom_mm = _typical_edge(xy, edges) if spacing is None else spacing * pts.scale
+    if nom_ft is not None:
+        nom_mm = max(nom_mm, nom_ft * pts.scale)
+    max_edge = edge_factor * nom_mm
+
+    good = s[edges.max(axis=1) <= max_edge]
+    log(f"  {len(s):,} → {len(good):,} triangles after filter")
+    if not len(good):
+        raise InputError("The edge filter removed every triangle. "
+                         "Increase Edge Filter or Nominal Grid Spacing.")
+    return good
