@@ -10,12 +10,14 @@ from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import KDTree
 
 from .config import CELL_MM, MAX_DIM_MM, InputError
+from .datum import datum_from_filename
 from .interpret import convert_unit, interpret
 from .readers import load_survey
 from .surface import estimate_spacing, highest_per_cell, survey_spacing
 from .survey import project_lonlat
 
 _COVER_FACTOR   = 1.5   # a survey covers ground within this × its point spacing
+_MIN_PAIRS      = 20    # fewer shared points than this say nothing about a height difference
 _COARSER_FACTOR = 3.0   # beyond this ratio, one survey cannot overrule another between soundings
 
 
@@ -47,6 +49,7 @@ def check_coordinate_compatibility(surveys, tolerance=5000, log=lambda _: None):
             i = waiting[0]
             x_gap, y_gap = min((_gap(bounds[i], bounds[j]) for j in grouped), key=max)
             return False, (
+                "Coordinate compatibility check failed:\n"
                 f"File {i+1} coordinates appear incompatible — "
                 f"X gap: {x_gap:.0f}, Y gap: {y_gap:.0f}. "
                 f"Files may be in different coordinate systems or areas."
@@ -115,6 +118,68 @@ def _to_common_coordinates(surveys, names, log):
     return out
 
 
+def _height_difference(a, b, sample=5000):
+    """
+    Median height of survey a above survey b where they overlap, or None if they
+    share too few points. Points of the sparser survey are compared with the
+    nearest of the denser one, and only when closer than the denser one's own
+    spacing: on a slope, wider pairs measure the slope instead.
+    """
+    box   = [f(p, q) for f, p, q in zip((max, min, max, min), a.bounds, b.bounds)]
+    parts = [s.take((s.x >= box[0]) & (s.x <= box[1]) & (s.y >= box[2]) & (s.y <= box[3]))
+             for s in (a, b)]
+    if min(map(len, parts)) < _MIN_PAIRS:
+        return None
+    xy      = [np.column_stack([s.x - box[0], s.y - box[2]]) for s in parts]
+    spacing = [estimate_spacing(p) for p in xy]
+    dense   = int(spacing[1] < spacing[0])
+    sparse  = 1 - dense
+    picked  = np.arange(len(xy[sparse]))
+    if len(picked) > sample:
+        picked = np.random.default_rng(0).choice(picked, sample, replace=False)
+    distance, nearest = KDTree(xy[dense]).query(xy[sparse][picked])
+    close = distance < spacing[dense]
+    if close.sum() < _MIN_PAIRS:
+        return None
+    above = float(np.median(parts[dense].z[nearest[close]] - parts[sparse].z[picked[close]]))
+    return above if dense == 0 else -above
+
+
+def _datum_question(surveys, names, log):
+    """
+    A message for the user if the files name different vertical datums, or None.
+    Heights are never converted; that needs a model of the local tides.
+    """
+    datums = []
+    for i, (s, name) in enumerate(zip(surveys, names)):
+        datum = s.datum
+        if datum is None:
+            datum = datum_from_filename(name)
+            log(f"  [{i+1}] vertical datum {datum} taken from the file name" if datum else
+                f"  [{i+1}] vertical datum not stated, assumed to match")
+        datums.append(datum)
+    different = list(dict.fromkeys(d for d in datums if d))
+    if len(different) < 2:
+        return None
+
+    lines = ["These files use different vertical datums:"]
+    for datum in different:
+        lines.append(f"  {datum}: " + ', '.join(n for n, d in zip(names, datums) if d == datum))
+    for i, a in enumerate(surveys):
+        for j, b in enumerate(surveys[:i]):
+            if not (datums[i] and datums[j]) or datums[i] == datums[j]:
+                continue
+            above = _height_difference(b, a)
+            if above is not None:
+                high, low = (names[j], names[i]) if above >= 0 else (names[i], names[j])
+                lines.append(f"Where they overlap, {high} is {abs(above):.2f} "
+                             f"{a.coord_unit} higher than {low}.")
+    lines += ["The model may have a false step between them, and the higher survey hides "
+              "the lower one.",
+              "Heights are not converted. NOAA's free VDatum tool can put them on one datum first."]
+    return '\n'.join(lines)
+
+
 def _thin_to_own_scale(s):
     """
     Thin one survey using its OWN footprint scale so a small pier survey
@@ -165,8 +230,9 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
     """
     Load, align, thin and combine several files into one Survey.
 
-    confirm : called with a message when the files look incompatible.
-              Return False to cancel, in which case merge_surveys returns None.
+    confirm : called with a message when the files look incompatible, or name
+              different vertical datums. Return False to cancel, in which case
+              merge_surveys returns None.
     Raises InputError when the files' coordinate systems cannot be combined.
     """
     log(f"Merging {len(file_list)} files:")
@@ -188,6 +254,12 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
     elif not confirm(msg):
         return None
 
+    question = _datum_question(surveys, names, log)
+    if question:
+        log("  ⚠  " + question.replace('\n', '\n     '))
+        if not confirm(question):
+            return None
+
     thinned = []
     for i, s in enumerate(surveys):
         t = _thin_to_own_scale(s)
@@ -203,7 +275,7 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
                      x=np.concatenate([s.x for s in kept]),
                      y=np.concatenate([s.y for s in kept]),
                      z=np.concatenate([s.z for s in kept]),
-                     spacing=max(map(survey_spacing, surveys, thinned)))
+                     spacing=max(map(survey_spacing, surveys, thinned)), datum=None)
     log(f"  Combined: {len(merged):,} points")
     log(f"  Coarsest survey spacing: {merged.spacing:.1f} {merged.coord_unit}\n")
     return merged

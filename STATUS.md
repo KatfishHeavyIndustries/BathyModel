@@ -1,16 +1,18 @@
 # Status
 
-Updated with every commit, newest entry first. Testing is on Linux with real San
-Francisco pier, harbour and channel surveys, real NOAA files and made-up data.
-**Nothing has been tested on Windows, with a real VR BAG, in a slicer, or in
-print.**
+Updated with every commit, newest entry first. Testing is mostly on Linux with real
+San Francisco pier, harbour and channel surveys, real NOAA files and made-up data.
+It has also been run from source on Windows 10, including with a real VR BAG.
+Version 1.3 models have been checked in a slicer by the owner. None has been printed
+yet, but no problem is expected.
+**Nothing has been tested as a packaged Windows app.**
 
 ## Known broken now
 
 | Problem | Planned |
 |---|---|
 | Merging `.xyz` files with lat/lon files is refused unless another file names a projected system | Not planned yet |
-| Vertical datums are not checked when merging. A real NOAA BAG and GeoTIFF of the same water differ by 0.5 m, so the higher one hides the other | Not planned yet |
+| Different vertical datums are questioned when merging, but not converted; files that name none are assumed to match | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
 | Channels only a few mm wide on the model print too shallow, because the shallowest point in each 1 mm square is kept | Not planned yet |
 | In a merge, the coarsest survey sets the edge filter for all of them. Merged with H13541 (230 m spacing), gaps in a detailed survey can be filled in | Not planned yet |
@@ -19,6 +21,42 @@ print.**
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## Vertical datum check, and a cut-off label (2026-12-29)
+
+**Added**
+- Merging files that name different vertical datums now asks first, and gives the
+  measured height difference where they overlap. Heights are never converted.
+- The datum is read from BAG, GeoTIFF and NetCDF files, or else from the file name.
+  NOAA soundings are taken as MLLW, except on the Great Lakes.
+
+**Fixed**
+- The "Base Padding Thickness (mm):" label was cut off on Windows.
+
+**Ran on Linux**
+- Test suite: 276 of 276 passed on Python 3.12 and 3.13, baseline tests included.
+- Datums read correctly from 18 real files: 12 BAGs (10 newer, 2 of version 1.4), 3
+  NOAA GeoTIFFs that name NAVD88, 2 NOAA sounding files, and an EMODnet NetCDF that
+  names LAT. A GeoTIFF that names none gave none.
+- CA1B22 (NAVD88) with the H13541 soundings (MLLW): asked, 0.13 m apart, or 0.06 m
+  at 5 m Max Resolution. A NOAA BAG with a BlueTopo GeoTIFF: asked, 0.50 m.
+- The window, with the first of those: No cancelled, Yes finished.
+- Four merges that are not questioned gave exactly the same files as before.
+
+**Ran on Windows 10** (Python 3.10, from source, using a separately written version
+of the same changes)
+- H13541 MLLW with its ellipsoid version: asked, 32.44 m apart.
+- CA1B22 with the H13541 VR BAG: asked, 0.01 m. With the soundings: asked, 0.06 m.
+  In the window, No cancelled and Yes finished.
+- `H13541_MB_VR_MLLW_1of1.bag`, the first real VR BAG, 76 million soundings: 96
+  seconds, 7.5 GB, watertight. 25 of its 64,525 refined cells were checked against
+  GDAL and all match.
+- The real Central SF Bay mosaic, 29,697 x 24,577: 52 seconds, 3.3 GB, watertight.
+- 4 baseline tests (feet, dense, bag, tiles) fail there, with and without these
+  changes. Only triangle counts differ, by up to 0.4%.
+
+**Not tested:** this exact code on Windows, a packaged Windows app, or the Windows
+file picker.
 
 ## NetCDF files (2026-12-28)
 

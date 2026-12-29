@@ -43,6 +43,7 @@ class Raster:
     read_rows: Callable            # (first, last) -> 2-D array
     centres: Optional[Tuple[np.ndarray, np.ndarray]] = None   # x per column and y per row,
                                                               # for unevenly spaced grids
+    datum: Optional[str] = None    # vertical datum
 
 
 def read_unit(name):
@@ -146,4 +147,4 @@ def grid_to_survey(r, kind, log, options):
     if z_is is None:
         log("  ⚠  Every value is positive and the file does not say what they are — "
             "treated as depths. If they are heights, set Z Values to Elevations.")
-    return Survey(x, y, z, r.xy_unit, z_is=z_is, lonlat=r.lonlat, crs=r.crs)
+    return Survey(x, y, z, r.xy_unit, z_is=z_is, lonlat=r.lonlat, crs=r.crs, datum=r.datum)

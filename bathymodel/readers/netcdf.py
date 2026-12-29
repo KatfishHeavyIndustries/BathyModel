@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
 from ..config import InputError
+from ..datum import datum_from_wkt, find_datum
 from .grid import GridOptions, Raster, grid_to_survey, looks_lonlat, read_unit
 
 # What a missing cell holds when the file does not name a value (NetCDF defaults)
@@ -161,9 +162,25 @@ def _choose_grid(variables, log):
     return grids[0][2:]
 
 
+def _mapping(v, variables):
+    """The variable that describes the grid's coordinate system, or None."""
+    return variables.get(v.text('grid_mapping').split(':')[0].strip())
+
+
+def _datum(v, variables):
+    """The vertical datum named by the grid or its coordinate system, or None."""
+    for key in ('vertical_datum', 'long_name', 'sdn_parameter_name'):
+        datum = find_datum(v.text(key))
+        if datum:
+            return datum
+    mapping = _mapping(v, variables)
+    return mapping and (datum_from_wkt(mapping.text('crs_wkt'))
+                        or datum_from_wkt(mapping.text('spatial_ref')))
+
+
 def _coordinate_system(v, variables):
     """The projected or geographic system named by the grid's mapping, or None."""
-    mapping = variables.get(v.text('grid_mapping').split(':')[0].strip())
+    mapping = _mapping(v, variables)
     if mapping is None:
         return None
     for key in ('epsg_code', 'spatial_epsg', 'epsg'):
@@ -227,7 +244,8 @@ def _describe(v, axes, variables, log, options):
     dx, dy = (x[-1] - x[0]) / (len(x) - 1), (y[-1] - y[0]) / (len(y) - 1)
     return Raster(len(y), len(x), (dx, 0., x[0] - dx / 2, 0., dy, y[0] - dy / 2), None,
                   _coordinate_system(v, variables), lonlat,
-                  'm' if lonlat else read_unit(units), read_unit(z_unit), z_is, read_rows, (x, y))
+                  'm' if lonlat else read_unit(units), read_unit(z_unit), z_is, read_rows, (x, y),
+                  _datum(v, variables))
 
 
 def read_netcdf(filepath, log=lambda _: None, options=GridOptions()):
