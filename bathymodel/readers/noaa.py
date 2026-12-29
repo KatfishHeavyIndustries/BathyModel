@@ -69,10 +69,16 @@ def detect_noaa_format(filepath):
         return False
 
 
+def _datum(lat, lon):
+    """NOAA soundings are from MLLW, except on the Great Lakes, which have their own datums."""
+    great_lakes = 41 <= np.median(lat) <= 49.5 and -93 <= np.median(lon) <= -76
+    return None if great_lakes else 'MLLW'
+
+
 def _to_survey(pts, log):
     lat, lon, depth = pts[:, 0], pts[:, 1], pts[:, 2]
     log("✓  Converted: columns remapped (lon, lat, depth), to be projected to metres")
-    return Survey(lon, lat, depth, "m", z_is="depth", lonlat=True)
+    return Survey(lon, lat, depth, "m", z_is="depth", lonlat=True, datum=_datum(lat, lon))
 
 
 def read_pdf(filepath, log=lambda _: None):

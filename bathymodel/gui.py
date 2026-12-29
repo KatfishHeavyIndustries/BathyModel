@@ -203,7 +203,7 @@ def launch_gui():
                 row=1, column=1, sticky="w", **pad)
             self.param_vars["z_exag"] = var
 
-            ttk.Label(fr3, text="Base Padding Thickness (mm):", width=COL2_W, anchor="w").grid(
+            ttk.Label(fr3, text="Base Padding Thickness (mm):", width=LABEL_W, anchor="w").grid(
                 row=1, column=2, sticky="w", **pad)
             var = tk.StringVar(value="5.0")
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
@@ -644,11 +644,7 @@ def launch_gui():
                 self.after(0, self._log, text)
 
             def confirm(msg):
-                return self._ask(
-                    "Coordinate Warning",
-                    f"Coordinate compatibility check failed:\n{msg}\n\n"
-                    "Files may be from different areas or coordinate systems.\n"
-                    "Proceed anyway?")
+                return self._ask("Merge Warning", f"{msg}\n\nProceed anyway?")
 
             output = None
             try:

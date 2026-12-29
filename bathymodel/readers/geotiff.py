@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 
 from ..config import InputError
+from ..datum import datum_from_wkt
 from .grid import GridOptions, Raster, grid_to_survey, looks_lonlat, read_unit
 
 _NO_POSITION = ("This image does not say where it is on the ground.\n"
@@ -44,7 +45,8 @@ def _describe_rasterio(src):
         crs.to_string() if crs else None, lonlat,
         'm' if lonlat else read_unit(crs.linear_units) if crs else None,
         read_unit(src.units[0]) or read_unit(vert.group(1) if vert else None),
-        'elevation' if _says_heights(src.descriptions[0], wkt) else None, read_rows)
+        'elevation' if _says_heights(src.descriptions[0], wkt) else None, read_rows,
+        datum=datum_from_wkt(wkt))
 
 
 def _world_file(filepath):

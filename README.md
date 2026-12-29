@@ -477,10 +477,6 @@ others. Check that it does.
 To combine a port authority State Plane survey with NOAA lat/lon data, convert
 one of them first in GIS software.
 
-BathyModel does not check vertical datums. Surveys measured from different ones
-(such as MLLW and NAVD88) will show a step, and the higher one hides the other
-where they overlap. NOAA BAG and BlueTopo GeoTIFF files often differ this way.
-
 ### Where surveys overlap
 
 The shallowest survey wins. A point is dropped if it lies below another survey's
@@ -512,7 +508,7 @@ within 5,000 units (feet or metres) of it. If any file appears to be
 from a different geographic area or coordinate system, a warning dialog appears:
 
 ```
-Coordinate compatibility check failed —
+Coordinate compatibility check failed:
 File 2 coordinates appear incompatible — X gap: 42,310, Y gap: 0.
 Files may be in different coordinate systems or areas.
 Proceed anyway?
@@ -520,6 +516,29 @@ Proceed anyway?
 
 You can proceed or cancel. Proceeding with incompatible coordinates will
 produce a distorted or empty model.
+
+### Vertical datum check
+
+Surveys measured from different vertical datums, such as MLLW and NAVD88, can
+show a false step where they meet, and the higher one hides the other where they
+overlap. NOAA BAG and BlueTopo GeoTIFF files often differ this way.
+
+BathyModel reads the datum from the file, or failing that from the file name
+(`Apr19_bathy_MLLW.xyz`). NOAA `.txt` and `.pdf` soundings are taken as MLLW,
+except on the Great Lakes. If two datums differ, it asks before merging:
+
+```
+These files use different vertical datums:
+  NAVD88: CA1B22_1m.bag
+  MLLW: H13541_Depths.txt
+Where they overlap, H13541_Depths.txt is 0.13 m higher than CA1B22_1m.bag.
+```
+
+The difference is measured from soundings that lie close together, and is left
+out if there are too few. Heights are never converted. To convert them, use
+NOAA's free [VDatum](https://vdatum.noaa.gov) tool before merging.
+
+A file that names no datum is assumed to match the others, and the log says so.
 
 ### Merge log output
 
@@ -733,6 +752,12 @@ The selected files may be from different areas or in different coordinate
 systems. Verify that all files cover the same geographic region, and that
 **Units** is right for any `.xyz` files.
 
+**"These files use different vertical datums" on merge**
+
+The surveys measure height from different zeros. If the difference shown is small
+for your model, choose Yes. Otherwise convert one with NOAA's VDatum first. See
+[Vertical datum check](#vertical-datum-check).
+
 **"These files cannot be lined up"**
 
 See [When to use merge](#when-to-use-merge).
@@ -775,7 +800,7 @@ which must stay next to it:
 | `config.py` | Model settings and defaults |
 | `readers\` | One reader per file format |
 | `survey.py`, `interpret.py` | Point cloud; feet or metres, depths or elevations |
-| `merge.py` | Multi-file merge |
+| `merge.py`, `datum.py` | Multi-file merge; vertical datum names |
 | `surface.py`, `solid.py`, `markings.py`, `tiling.py` | Model geometry |
 | `export.py` | STL writing |
 | `pipeline.py` | Runs the steps in order; no interface code |

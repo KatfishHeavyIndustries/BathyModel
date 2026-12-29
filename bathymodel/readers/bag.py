@@ -10,6 +10,7 @@ from typing import Optional
 import numpy as np
 
 from ..config import InputError
+from ..datum import datum_from_wkt, find_datum
 from ..surface import highest_per_cell
 from ..survey import METRES_PER_DEGREE, Survey
 
@@ -79,6 +80,19 @@ def _coordinate_system(root):
                 return f'EPSG:{26900 + zone}'
             if datum in ('WGS84', 'WGS1984'):
                 return f'EPSG:{(32600 if zone > 0 else 32700) + abs(zone)}'
+    return None
+
+
+def _vertical_datum(root):
+    """The vertical datum named in the metadata, or None."""
+    for el in root.iterfind('.//referenceSystemInfo'):
+        if el.find('.//zone') is not None:
+            continue   # BAG 1.4 and older: this is the horizontal system
+        for code in el.iterfind('.//code'):
+            name  = ''.join(code.itertext())
+            datum = datum_from_wkt(name) if '[' in name else find_datum(name)
+            if datum:
+                return datum
     return None
 
 
@@ -221,4 +235,5 @@ def read_bag(filepath, log=lambda _: None, min_resolution_m=None):
     if z.min() >= 0:
         # BAG values are elevations by definition, so this is genuine
         log("  ⚠  Every value is above the vertical datum — this survey is all land")
-    return Survey(x, y, z, "m", z_is="elevation", lonlat=grid.lonlat, crs=grid.crs)
+    return Survey(x, y, z, "m", z_is="elevation", lonlat=grid.lonlat, crs=grid.crs,
+                  datum=_vertical_datum(xml))
