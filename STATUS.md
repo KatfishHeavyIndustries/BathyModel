@@ -22,6 +22,24 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 1: automatic tests on Windows and Linux (2027-01-01)
+
+**Added**
+- GitHub runs the test suite on Windows and Linux for every pull request, on
+  Python 3.13 (`.github/workflows/tests.yml`).
+
+**Changed**
+- The baseline tests allow a 1% difference in triangle count, because Windows
+  differs by up to 0.4%. The area, volume and size checks are as strict as before.
+- The program and the stored baseline numbers are unchanged.
+
+**Ran**
+- Baseline tests on Linux: 9 of 9 passed on Python 3.13.
+- On GitHub: waiting for the first run.
+
+**Not tested:** the real survey files, as the program is unchanged, or a packaged
+Windows app, which is phase 5.
+
 ## Vertical datum check, and a cut-off label (2026-12-29)
 
 **Added**
