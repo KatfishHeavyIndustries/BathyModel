@@ -165,7 +165,13 @@ def python_license():
         path = os.path.join(folder, 'LICENSE.txt')
         if os.path.exists(path):
             with open(path, encoding='utf-8', errors='replace') as f:
-                return f.read().strip()
+                text = f.read().strip()
+            # Python for Windows adds the terms of what it brings along
+            missing = [name for name in ('Microsoft Distributable Code', 'OpenSSL', 'libffi', 'Tcl')
+                       if name.lower() not in text.lower()]
+            if missing and sys.platform == 'win32':
+                raise SystemExit(f'ERROR: {path} says nothing about ' + ', '.join(missing))
+            return text
     raise SystemExit('ERROR: Python\'s LICENSE.txt was not found')
 
 
@@ -190,7 +196,7 @@ def third_party(packages, native, commit):
         if os.path.exists(extra):
             with open(extra, encoding='utf-8') as f:
                 texts.append((os.path.basename(extra), f.read().strip()))
-        lic = meta['License-Expression'] or next(
+        lic = meta.get('License-Expression') or next(
             (c.split(' :: ')[-1] for c in meta.get_all('Classifier', []) if c.startswith('License')),
             'see its text below')
         add(f'{meta["Name"]} {meta["Version"]}', lic, f'https://pypi.org/project/{name}/{meta["Version"]}/',
@@ -258,7 +264,7 @@ def main():
     used, native, unknown = account_for(files, modules, set(versions))
     print(f'{len(files)} files and {len(modules)} modules in the app')
     print('Packages:', ', '.join(sorted(used)))
-    print('Libraries:', ', '.join(sorted(NATIVE[k][0] for k in native)))
+    print('Libraries:', ', '.join(sorted({NATIVE[k][0] for k in native})))
     print('Microsoft:', ', '.join(sorted({f.rsplit('/')[-1] for f in files if MICROSOFT.match(f.rsplit('/')[-1])})))
     if unknown:
         raise SystemExit('ERROR: not accounted for:\n  ' + '\n  '.join(unknown))

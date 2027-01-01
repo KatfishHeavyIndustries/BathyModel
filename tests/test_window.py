@@ -1,6 +1,7 @@
 """The window itself: pick a file, preview it, make the tiles, cancel a job."""
 
 import os
+import sys
 import time
 
 import pytest
@@ -8,21 +9,27 @@ import pytest
 import surveys
 
 
-@pytest.fixture
-def app(tmp_path, monkeypatch):
+@pytest.fixture(scope='module')
+def window():
+    """One window for every test here, because Windows can refuse to start Tk many times."""
+    if sys.platform.startswith('linux') and not os.environ.get('DISPLAY'):
+        pytest.skip('no display')
     tk = pytest.importorskip('tkinter')
     from bathymodel import gui
-    try:
-        tk.Tk().destroy()
-    except tk.TclError as e:
-        pytest.skip(f'no display: {e}')
-    monkeypatch.setattr(gui, 'get_data_dir', lambda name: str(tmp_path / name))
-    monkeypatch.setattr(gui, 'get_base_dir', lambda: str(tmp_path))
     opened = []
-    monkeypatch.setattr(tk.Tk, 'mainloop', lambda self, n=0: opened.append(self))
-    gui.launch_gui()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tk.Tk, 'mainloop', lambda self, n=0: opened.append(self))
+        gui.launch_gui()
     yield opened[0]
     opened[0].destroy()
+
+
+@pytest.fixture
+def app(window, tmp_path, monkeypatch):
+    from bathymodel import gui
+    monkeypatch.setattr(gui, 'get_data_dir', lambda name: str(tmp_path / name))
+    monkeypatch.setattr(gui, 'get_base_dir', lambda: str(tmp_path))
+    return window
 
 
 def choose(app, monkeypatch, *paths):
