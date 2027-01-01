@@ -119,7 +119,7 @@ python BathyModel.py
 **Command line** (one file; spacing and options are optional):
 
 ```
-python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values depth
+python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values depth --size 200
 ```
 
 ---
@@ -371,6 +371,7 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 | Parameter | Default | Description |
 |---|---|---|
 | Preset | — | Load or save a named parameter set. See below. |
+| Model Size (mm) | 200 | Longest side of the finished model, 50 to 1,000. A larger model shows more detail. See [Model size](#model-size). |
 | Z-Height Exaggeration | 3.0 | Vertical scale multiplier. Increase for very flat surveys. |
 | Base Padding Thickness (mm) | 5.0 | Thickness of the flat base below the deepest point. |
 | Edge Filter | 3.0 | Longest triangle edge allowed, as a multiple of point spacing. See [Edge filter](#edge-filter). |
@@ -378,8 +379,9 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 
 **Presets** — the Preset row lets you save the current parameter values under
 a name and reload them in future sessions. Save prompts for a name; Delete
-confirms before removing. Preset values cover Z-exag, base thickness, edge
+confirms before removing. Preset values cover model size, Z-exag, base thickness, edge
 filter, recess depth, font size, and spacing — not label text, which is survey-specific.
+Presets saved before version 1.4 load at 200 mm.
 
 ### Label section
 
@@ -392,8 +394,7 @@ filter, recess depth, font size, and spacing — not label text, which is survey
 
 ### Tiling section
 
-Appears automatically when a BAG, GeoTIFF or NetCDF is selected, or when Merge mode
-is active. See [Multi-Part Print Tiling](#multi-part-print-tiling) for details.
+Appears when one file is selected, of any type, or when Merge mode is active. See [Multi-Part Print Tiling](#multi-part-print-tiling) for details.
 
 ### Output section
 
@@ -413,6 +414,27 @@ tiled model it opens the folder holding the tiles. Enabled after a successful ru
 ---
 
 ## Parameters
+
+### Model size
+
+Model Size sets the longest side of the finished model, from 50 to 1,000 mm. The
+other side and the height above the base follow in proportion, so a model twice as
+long also has relief twice as tall. The log gives the finished length, width and height:
+
+```
+  Size      : 400.0 × 305.5 × 43.5 mm, base included
+```
+
+The app keeps the shallowest sounding in each 1 mm of the model, so a larger model
+shows more of a dense survey. It cannot add detail a survey does not have: Pier 45, at
+15 ft spacing, looks the same at every size from 200 mm up.
+
+Label text keeps its size in points. On a small model it may not fit, and the log
+says so.
+
+If the model is larger than your printer, turn on
+[Split into tiles](#multi-part-print-tiling). The log warns when a model over 200 mm
+is not being tiled.
 
 ### Vertical exaggeration
 
@@ -582,8 +604,7 @@ Loading <2-file merge> ...
 
 For surveys whose model footprint exceeds the print bed size, BathyModel can
 automatically split the output into interlocking tiles. The Tiling section
-appears in the GUI when a BAG, GeoTIFF or NetCDF is selected, and whenever Merge mode
-is active (the primary use case is bay-wide BAG merges).
+appears in the GUI when one file is selected, and whenever Merge mode is active.
 
 ### How it works
 
@@ -631,6 +652,7 @@ Loading CDIM_20260204_POSF_Pier35_15x15_Depth_ShoalBias.xyz ...
   Footprint : 121.0 × 200.0 mm
   Scale     : 1 mm = 47.2 ft  (1 : 566)
   Z range   : 5.0 – 8.7 mm  (×3.0 exaggeration)
+  Size      : 121.0 × 200.0 × 8.7 mm, base included
 Triangulating 2,879 points ...
   7,241 → 6,903 triangles after filter
 Building solid ...

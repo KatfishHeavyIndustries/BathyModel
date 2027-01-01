@@ -21,6 +21,35 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 2: adjustable model size (2027-01-01)
+
+**Added**
+- Model Size, 50 to 1,000 mm, in the window, in presets and as `--size`. The default
+  is still 200. Old presets load at 200.
+- The log gives the finished length, width and height, and warns when a model over
+  200 mm is not being tiled.
+
+**Changed**
+- The Tiling section shows for every single file, including `.xyz`.
+- Merging keeps the detail that the chosen size can show. Which survey counts as much
+  coarser is always decided at 200 mm, so the size does not change which one wins.
+
+**Fixed**
+- A Z-Height Exaggeration of 0 or less is refused. A negative one turned the seabed
+  upside down.
+
+**Ran on Linux**
+- Test suite: 334 of 334 passed on Python 3.12 and 3.13; 12 are new.
+- At 200 mm every real file and four merges are identical to the previous version.
+- Pier 45, the harbour, Pier 45 with the harbour, and channel lines with the harbour at
+  50, 200, 400, 600 and 1,000 mm: all watertight, 14 seconds at most.
+- CA1B22 at 1,000 mm takes 20 seconds, and with H13541 33 seconds. Both are watertight.
+- The window on a virtual display: a 400 mm model, sizes out of range, and presets.
+
+**Known:** at 50 mm the 14 pt label "Pier 45" does not fit any of these surveys. The log says so.
+
+**Not tested:** a print at any size, or the window on Windows.
+
 ## 1.4 phase 2: survey gaps in merges (2027-01-01)
 
 **Fixed**

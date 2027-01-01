@@ -180,7 +180,7 @@ def _datum_question(surveys, names, log):
     return '\n'.join(lines)
 
 
-def _thin_to_own_scale(s):
+def _thin_to_own_scale(s, model_mm=MAX_DIM_MM):
     """
     Thin one survey using its OWN footprint scale so a small pier survey
     retains its detail even when merged with a much larger dense survey.
@@ -188,12 +188,18 @@ def _thin_to_own_scale(s):
     discard 80% of pier points.
     """
     own_span  = max(s.x.max() - s.x.min(), s.y.max() - s.y.min())
-    own_scale = MAX_DIM_MM / own_span if own_span > 0 else 1.0
+    own_scale = model_mm / own_span if own_span > 0 else 1.0
     return s.take(highest_per_cell((s.x - s.x.min()) * own_scale,
                                    (s.y - s.y.min()) * own_scale, s.z, CELL_MM))
 
 
-def _shoalest_where_overlapping(surveys):
+def _spacings(surveys):
+    """Typical distance between neighbouring points in each survey."""
+    return [estimate_spacing(np.column_stack([s.x - s.x.min(), s.y - s.y.min()]))
+            if len(s) > 1 else 0.0 for s in surveys]
+
+
+def _shoalest_where_overlapping(surveys, compare=None):
     """
     Drop each point that lies below another survey's surface, so the shallowest
     survey wins wherever they overlap and each keeps its own resolution.
@@ -201,11 +207,14 @@ def _shoalest_where_overlapping(surveys):
 
     A much coarser survey is only trusted at its own soundings: the surface
     between them is a guess, and must not replace a detailed survey's data.
+    compare : the spacings that decide which survey is much coarser, when they are
+              not those of the surveys given.
     """
     shared = np.array([s.bounds for s in surveys]).mean(axis=0)
     xy = [np.column_stack([s.x - shared[0], s.y - shared[2]]) for s in surveys]
     keep = [np.ones(len(s), dtype=bool) for s in surveys]
-    spacing = [estimate_spacing(p) if len(p) > 1 else 0.0 for p in xy]
+    spacing = _spacings(surveys)
+    compare = compare or spacing
     for j, other in enumerate(surveys):
         if len(other) < 4:
             continue
@@ -213,7 +222,7 @@ def _shoalest_where_overlapping(surveys):
         for i, s in enumerate(surveys):
             if i == j or max(_gap(s.bounds, other.bounds)) > 0:
                 continue
-            if spacing[j] > _COARSER_FACTOR * spacing[i]:
+            if compare[j] > _COARSER_FACTOR * compare[i]:
                 continue
             if surface is None:
                 surface = LinearNDInterpolator(xy[j], other.z)
@@ -262,11 +271,15 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
 
     thinned = []
     for i, s in enumerate(surveys):
-        t = _thin_to_own_scale(s)
+        t = _thin_to_own_scale(s, settings.model_mm)
         thinned.append(t)
         if len(t) < len(s):
             log(f"  [{i+1}] thinned: {len(s):,} → {len(t):,} pts")
-    kept    = _shoalest_where_overlapping(thinned)
+    # Thinning depends on the model's size; which survey wins must not
+    standard = None
+    if settings.model_mm != MAX_DIM_MM:
+        standard = _spacings([_thin_to_own_scale(s) for s in surveys])
+    kept    = _shoalest_where_overlapping(thinned, standard)
     dropped = sum(map(len, thinned)) - sum(map(len, kept))
     if dropped:
         log(f"  Overlap: {dropped:,} deeper points dropped where surveys overlap")

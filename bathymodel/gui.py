@@ -14,7 +14,7 @@ import threading
 import traceback
 
 from . import __version__
-from .config import EDGE_FACTOR, InputError, Settings
+from .config import EDGE_FACTOR, MAX_DIM_MM, InputError, Settings
 from .paths import get_base_dir, get_data_dir
 from .pipeline import run, run_merged
 
@@ -197,36 +197,45 @@ def launch_gui():
                        command=self._delete_preset).grid(row=0, column=3, sticky="e", **pad)
             self._refresh_preset_list()
 
-            ttk.Label(fr3, text="Z-Height Exaggeration:", width=LABEL_W, anchor="w").grid(
+            ttk.Label(fr3, text="Model Size (mm):", width=LABEL_W, anchor="w").grid(
                 row=1, column=0, sticky="w", **pad)
-            var = tk.StringVar(value="3.0")
+            var = tk.StringVar(value=f"{MAX_DIM_MM:g}")
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
                 row=1, column=1, sticky="w", **pad)
+            ttk.Label(fr3, text="(longest side; larger = more detail)",
+                      anchor="w").grid(row=1, column=2, columnspan=2, sticky="w", **pad)
+            self.param_vars["model_mm"] = var
+
+            ttk.Label(fr3, text="Z-Height Exaggeration:", width=LABEL_W, anchor="w").grid(
+                row=2, column=0, sticky="w", **pad)
+            var = tk.StringVar(value="3.0")
+            ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
+                row=2, column=1, sticky="w", **pad)
             self.param_vars["z_exag"] = var
 
             ttk.Label(fr3, text="Base Padding Thickness (mm):", width=LABEL_W, anchor="w").grid(
-                row=1, column=2, sticky="w", **pad)
+                row=2, column=2, sticky="w", **pad)
             var = tk.StringVar(value="5.0")
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
-                row=1, column=3, sticky="e", **pad)
+                row=2, column=3, sticky="e", **pad)
             self.param_vars["base_mm"] = var
 
             # Max Resolution field (Feature 6)
             ttk.Label(fr3, text="Max Resolution (m):", width=LABEL_W, anchor="w").grid(
-                row=2, column=0, sticky="w", **pad)
+                row=3, column=0, sticky="w", **pad)
             self._maxres_var = tk.StringVar(value="")
             ttk.Entry(fr3, textvariable=self._maxres_var, width=ENTRY_W,
-                      justify="center").grid(row=2, column=1, sticky="w", **pad)
+                      justify="center").grid(row=3, column=1, sticky="w", **pad)
             ttk.Label(fr3, text="(blank = full res; recommend 4–8 for large BAGs)",
-                      anchor="w").grid(row=2, column=2, columnspan=2, sticky="w", **pad)
+                      anchor="w").grid(row=3, column=2, columnspan=2, sticky="w", **pad)
 
             ttk.Label(fr3, text="Edge Filter:", width=LABEL_W, anchor="w").grid(
-                row=3, column=0, sticky="w", **pad)
+                row=4, column=0, sticky="w", **pad)
             var = tk.StringVar(value=str(EDGE_FACTOR))
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
-                row=3, column=1, sticky="w", **pad)
+                row=4, column=1, sticky="w", **pad)
             ttk.Label(fr3, text="(2.0–3.0; lower = tighter outline, but may leave holes)",
-                      anchor="w").grid(row=3, column=2, columnspan=2, sticky="w", **pad)
+                      anchor="w").grid(row=4, column=2, columnspan=2, sticky="w", **pad)
             self.param_vars["edge_factor"] = var
 
             # ── Label ─────────────────────────────────────────────────────────
@@ -264,7 +273,7 @@ def launch_gui():
             self._tiling_frame = ttk.LabelFrame(self, text="Tiling")
             self._tiling_frame.grid(row=3, column=0, sticky="ew", **pad)
             cfg(self._tiling_frame)
-            self._tiling_frame.grid_remove()   # hidden until model exceeds bed
+            self._tiling_frame.grid_remove()   # shown once one model is to be made
 
             self._tile_enable_var = tk.BooleanVar(value=False)
             ttk.Checkbutton(self._tiling_frame, text="Split into tiles",
@@ -391,13 +400,7 @@ def launch_gui():
                 self._merge_var.set(0)
                 self._merge_frame.grid_remove()
                 self._set_batch_mode(False)
-                # Show tiling section for large-format types
-                if path.lower().endswith(('.bag', '.tif', '.tiff', '.nc', '.nc4')):
-                    self._tiling_frame.grid()
-                else:
-                    self._tiling_frame.grid_remove()
-                    self._tile_enable_var.set(False)
-                    self._on_tile_toggle()
+                self._tiling_frame.grid()
             else:
                 self.xyz_var.set(f"{len(paths)} files selected")
                 self._merge_frame.grid()
@@ -421,7 +424,7 @@ def launch_gui():
                 self.stl_var.set(os.path.normpath(os.path.join(stl_dir, merged_stem + '.stl')))
                 self.label_var.set(label_from_stem(stems[0]))
                 self._set_batch_mode(False)
-                self._tiling_frame.grid()   # Tiling is relevant for large merged datasets
+                self._tiling_frame.grid()
             else:
                 # Batch mode — separate outputs, lock label/STL fields
                 self.stl_var.set(f"Auto → STL Files\\  ({len(self._queue)} files)")
@@ -451,8 +454,9 @@ def launch_gui():
             name = self._preset_var.get()
             if name not in self._presets:
                 return
-            p = self._presets[name]
-            for key in ("z_exag", "base_mm", "recess_mm", "font_pt", "edge_factor"):
+            # Presets saved before Model Size existed were made at the default size
+            p = {"model_mm": f"{MAX_DIM_MM:g}", **self._presets[name]}
+            for key in ("model_mm", "z_exag", "base_mm", "recess_mm", "font_pt", "edge_factor"):
                 if key in p and key in self.param_vars:
                     self.param_vars[key].set(str(p[key]))
             if "spacing" in p:
@@ -466,6 +470,7 @@ def launch_gui():
             if not name:
                 return
             self._presets[name] = {
+                "model_mm": self.param_vars["model_mm"].get(),
                 "z_exag":   self.param_vars["z_exag"].get(),
                 "base_mm":  self.param_vars["base_mm"].get(),
                 "recess_mm":self.param_vars["recess_mm"].get(),
@@ -526,6 +531,7 @@ def launch_gui():
             return Settings(
                 nom_ft           = number(self.spacing_var.get(), "Nominal Grid Spacing", blank=[None]),
                 base_mm          = number(p["base_mm"], "Base Padding Thickness"),
+                model_mm         = number(p["model_mm"], "Model Size"),
                 z_exag           = number(p["z_exag"], "Z-Height Exaggeration"),
                 recess_mm        = number(p["recess_mm"], "Text Recess Depth"),
                 font_pt          = number(p["font_pt"], "Font Size", int),

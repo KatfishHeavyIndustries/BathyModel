@@ -410,3 +410,50 @@ def test_coverage_ignores_surveys_with_no_area():
     line = Survey(np.arange(5.), np.zeros(5), np.zeros(5), 'm')
     pair = Survey(np.arange(2.), np.zeros(2), np.zeros(2), 'm')
     assert not coverage([line, pair], [1., 0.])(np.array([1.]), np.array([0.])).any()
+
+
+# ── Model size ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('size', [50., 200., 1000.])
+def test_model_is_as_long_as_asked(tmp_path, size):
+    x, y = patch(0, 401, 10, y1=301)
+    log, out = [], tmp_path / 'o.stl'
+    result = run(utm(tmp_path / 'a.xyz', x, y), '', str(out), Settings(model_mm=size), log=log.append)
+    v = read_stl(out).reshape(-1, 3)
+    assert np.ptp(v, axis=0)[:2] == pytest.approx([size, size * 0.75], abs=1e-3)
+    assert any(f'Size      : {size:.1f} × {size * 0.75:.1f} × {np.ptp(v[:, 2]):.1f} mm' in line for line in log)
+    assert any('tiling is off' in line for line in log) is (size > 200)
+    assert len(result.paths) == 1
+
+
+def test_tiling_silences_the_size_warning(tmp_path):
+    x, y = patch(0, 401, 10)
+    log = []
+    result = run(utm(tmp_path / 'a.xyz', x, y), '', str(tmp_path / 'o.stl'),
+                 Settings(model_mm=400., tile_mm=210.), log=log.append)
+    assert len(result.paths) == 4 and not any('tiling is off' in line for line in log)
+
+
+@pytest.mark.parametrize('wrong, message', [
+    ({'model_mm': 49.}, 'between 50 and 1,000'), ({'model_mm': 1001.}, 'between 50 and 1,000'),
+    ({'model_mm': float('nan')}, 'between 50 and 1,000'),
+    ({'z_exag': 0.}, 'greater than 0'), ({'z_exag': -3.}, 'greater than 0')])
+def test_impossible_size_or_exaggeration_is_refused(tmp_path, wrong, message):
+    x, y = patch(0, 101, 10)
+    with pytest.raises(InputError, match=message):
+        run(utm(tmp_path / 'a.xyz', x, y), '', str(tmp_path / 'o.stl'), Settings(**wrong), log=quiet)
+
+
+@pytest.mark.parametrize('size', [50., 200., 1000.])
+def test_model_size_does_not_change_which_survey_wins(tmp_path, size):
+    """At 200 mm these two are alike. At 1,000 mm the second would look four times coarser."""
+    x, y   = patch(0, 2001, 5, y1=1001)
+    cx, cy = patch(1000, 3001, 20, y1=1001)
+    files  = [utm(tmp_path / 'deep.xyz', x, y),
+              write(tmp_path / 'shoal.xyz', cx + 5.5e5, cy + 4.18e6, depth_at(cx, cy) - 9)]
+    log = []
+    both = merge(files, model_mm=size, log=log.append)
+    assert any('deeper points dropped' in line for line in log)
+    inside = (both.x > 5.511e5) & (both.x < 5.519e5)
+    true   = -depth_at(both.x - 5.5e5, both.y - 4.18e6)
+    assert np.median((both.z - true)[inside]) == pytest.approx(9, abs=1.5)

@@ -8,7 +8,8 @@ from typing import Optional
 
 # ── parameters ────────────────────────────────────────────────────────────────
 BASE_MM     = 5.0    # flat base thickness under deepest survey point (mm)
-MAX_DIM_MM  = 200.0  # maximum XY footprint dimension (mm)
+MAX_DIM_MM  = 200.0  # longest side of the model, unless Model Size is set (mm)
+SIZE_RANGE  = 50.0, 1000.0   # smallest and largest Model Size (mm)
 Z_EXAG      = 3.0    # vertical exaggeration
 EDGE_FACTOR = 3.0    # edge-length filter multiplier × nominal spacing
 RECESS_MM   = 1.5    # label recess depth into the base (mm)
@@ -42,9 +43,16 @@ class Settings:
     units:                str   = 'auto'    # text file coordinates; one of UNITS
     z_values:             str   = 'auto'    # auto, depth or elevation
     cell_mm:              float = CELL_MM
+    model_mm:             float = MAX_DIM_MM   # longest side of the finished model
 
     def validate(self):
         """Raise InputError for settings that cannot make a printable model."""
+        low, high = SIZE_RANGE
+        if not low <= self.model_mm <= high:
+            raise InputError(f"Model size must be between {low:.0f} and {high:,.0f} mm.")
+        if not self.z_exag > 0:
+            raise InputError("Z-Height Exaggeration must be greater than 0. If the model is "
+                             "upside down, change Z Values instead.")
         if self.base_mm <= 0:
             raise InputError("Base thickness must be greater than 0 mm.")
         if not 0 <= self.recess_mm < self.base_mm:
