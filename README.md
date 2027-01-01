@@ -1,4 +1,4 @@
-# BathyModel v1.3
+# BathyModel v1.4
 
 **© Katfish Heavy Industries**
 
@@ -12,6 +12,7 @@ size to suit, and split large models into tiles.
 ## Contents
 
 - [Overview](#overview)
+- [What's New in v1.4](#whats-new-in-v14)
 - [What's New in v1.3](#whats-new-in-v13)
 - [What's New in v1.2](#whats-new-in-v12)
 - [Installation](#installation)
@@ -53,7 +54,23 @@ vertical exaggeration makes relief visible at print scale.
 
 ---
 
+## What's New in v1.4
+
+- **Model size** — choose the longest side, from 50 to 1,000 mm. Larger models show more detail.
+- **Relief** — ask for a height in mm instead of an exaggeration.
+- **Preview** — see the model and where its tiles are cut before anything is written.
+- **Cancel** — stop a job without leaving half-written files.
+- **Printers** — tile sizes for common printers, or type your own.
+- **Latitude and longitude** — text files in degrees load like any other.
+- **Merging** — gaps between surveys stay open instead of being filled with false seabed.
+- **Licences** — the licences of everything in the app come with the download.
+
+---
+
 ## What's New in v1.3
+
+Version 1.3 was not released on its own; its changes are part of 1.4.
+
 
 - **Watertight models** — every STL, tiles included, is checked before it is written and should slice without repair.
 - **Shoals are kept** — thinning and Max Resolution always keep the shallowest point.
@@ -93,18 +110,26 @@ vertical exaggeration makes relief visible at print scale.
 
 ### Distributed executable (recommended)
 
-1. Copy `BathyModelV1.3.rar` within a folder of your choice, e.g. `F:\BathyModel\`
-2. Uncompress the file, and run the .exe
-3. Example Files are included from various sources in the \XYZ Files Folder.
+1. Download `BathyModel-1.4-windows.zip` from the
+   [Releases page](https://github.com/KatfishHeavyIndustries/BathyModel/releases)
+2. Right-click it, choose **Extract All…**, and pick a folder you can write to, e.g.
+   `F:\BathyModel\`. Do not run the app from inside the zip.
+3. Run `BathyModel.exe`. It takes several seconds to open.
+
+Windows may say it protected your PC, because the app is not signed. Choose
+**More info**, then **Run anyway**, if you downloaded it from the page above.
+
+The app keeps your surveys in `XYZ Files` and your models in `STL Files`, next to
+`BathyModel.exe`. It makes both folders when they are first needed.
 
 No Python installation required.
 
 ### Running from source
 
-**Requirements:** Python 3.9+
+**Requirements:** Python 3.12 or later. The app is built with 3.13.
 
 ```
-pip install numpy scipy pillow manifold3d pypdf h5py rasterio
+pip install -r requirements.txt
 ```
 
 rasterio is optional — GeoTIFF files will load via the built-in PIL fallback
@@ -421,6 +446,8 @@ Multiple files run sequentially in a background thread; the GUI stays responsive
 step, which can take a few seconds on a large file. A stopped model leaves your STL
 folder as it was, and any earlier file of the same name is untouched. In a batch,
 Cancel stops the rest and keeps the models already finished.
+
+**About** — the version, the licence and where to find the source code.
 
 **Open Output File** — opens the most recently completed STL in the system's
 default viewer (e.g. Windows 3D Viewer, PrusaSlicer, Bambu Studio). For a
@@ -869,12 +896,12 @@ names in `STL Files\` automatically.
 
 **Dependencies:**
 
-```
-pip install numpy scipy pillow manifold3d pypdf h5py rasterio
-```
+`requirements.txt` lists what BathyModel needs, at the exact versions the released app
+is built and tested with:
 
-rasterio is optional. GeoTIFF files load via the built-in PIL fallback without
-it; rasterio adds full CRS support and is recommended for production builds.
+```
+pip install -r requirements.txt
+```
 
 **Source layout:**
 
@@ -890,6 +917,7 @@ which must stay next to it:
 | `surface.py`, `solid.py`, `markings.py`, `tiling.py` | Model geometry |
 | `export.py` | STL writing |
 | `pipeline.py` | Runs the steps in order; no interface code |
+| `preview.py` | The picture and figures in the Preview window |
 | `cli.py`, `gui.py` | Command line and window |
 
 **Tests:**
@@ -899,19 +927,27 @@ pip install pytest
 python -m pytest
 ```
 
-**PyInstaller (single-file Windows exe):**
+**Windows app:**
 
-Run `pip install pyinstaller`, then in the folder holding `BathyModel.py`:
+GitHub builds the app for every pull request and every change to `main`, tries it on
+Windows, and keeps the zip with the run for 30 days. It does not publish a release.
+
+To build it yourself on Windows, use a new, empty environment. Anything else installed
+there can end up inside the app.
 
 ```
-pyinstaller BathyModel.spec
+python -m venv build-env
+build-env\Scripts\pip install -r requirements-build.txt
+build-env\Scripts\pyinstaller BathyModel.spec
+build-env\Scripts\python release\package.py
+build-env\Scripts\python release\try_app.py dist\BathyModel-1.4-windows.zip
 ```
 
-`BathyModel.spec` includes the label font and all of rasterio, and uses
-`BathyModel.ico` if it is next to it.
-
-The exe will be at `dist\BathyModel.exe`. Copy it to your release folder
-alongside the README.
+`package.py` lists what is inside `dist\BathyModel.exe`, stops if anything is not
+accounted for, and makes the zip with the licences. When you change a version in
+`requirements.txt`, check the library versions named in `package.py` too.
+`try_app.py` makes models with the app and compares them with the same models made
+from source.
 
 ---
 
@@ -921,11 +957,14 @@ BathyModel — Copyright (C) 2026 Katfish Heavy Industries
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
-Foundation, version 3.
+Foundation, either version 3 of the License, or (at your option) any later version.
 
 This program is distributed in the hope that it will be useful, but WITHOUT
 ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+`NOTICE.txt` adds one permission: BathyModel may be shared together with Microsoft's
+Visual C++ and C runtime files, which the Windows app needs.
 
 https://www.gnu.org/licenses/gpl-3.0.en.html
 
@@ -933,7 +972,18 @@ https://www.gnu.org/licenses/gpl-3.0.en.html
 
 ## Attributions
 
-BathyModel is built on the following open-source libraries:
+BathyModel is built on the following open-source software. The Windows download has
+the full licences, and the smaller libraries not named here, in
+`THIRD-PARTY-LICENSES.txt`.
+
+**Python** — Python Software Foundation
+PSF License — https://www.python.org
+
+**Tcl/Tk** — Regents of the University of California, Sun Microsystems and others
+Tcl/Tk License — https://www.tcl-lang.org
+
+**PyInstaller** — PyInstaller Development Team
+GPL 2 or later, with an exception for the apps it builds — https://pyinstaller.org
 
 **NumPy** — Harris et al., *Nature* 585, 357–362 (2020)
 BSD 3-Clause License — https://numpy.org
@@ -945,7 +995,7 @@ Apache License 2.0 — https://github.com/elalish/manifold
 BSD 3-Clause License — https://scipy.org
 
 **Pillow** — Jeff Widman et al.
-HPND License — https://python-pillow.org
+MIT-CMU License — https://python-pillow.org
 
 **pypdf** — Mathieu Fenniak et al.
 BSD 3-Clause License — https://pypdf.readthedocs.io
@@ -956,5 +1006,11 @@ BSD 3-Clause License — https://www.h5py.org
 **rasterio** — Sean Gillies et al.
 BSD 3-Clause License — https://rasterio.readthedocs.io
 
+**GDAL** and **PROJ** — OSGeo and contributors
+MIT License — https://gdal.org and https://proj.org
+
+**GEOS** — OSGeo and contributors
+LGPL 2.1 — https://libgeos.org
+
 **DejaVu Fonts** — Bitstream Vera Fonts / Arev Fonts
-DejaVu Fonts License — https://dejavu-fonts.github.io
+Bitstream Vera and Arev licences — https://dejavu-fonts.github.io

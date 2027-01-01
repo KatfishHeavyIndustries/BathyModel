@@ -21,6 +21,22 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 5: Windows app and licences (2027-01-01)
+
+**Added**
+- GitHub builds the Windows app from a clean setup with recorded library versions, checks
+  what is inside it, tries it on Windows and keeps the zip for 30 days. Nothing is published.
+- The zip holds `LICENSE.txt`, `NOTICE.txt` and `THIRD-PARTY-LICENSES.txt`, which is made
+  from the contents of the app and links to the exact source.
+- An About button. Tests that drive the window.
+
+**Changed**
+- Version 1.4. Every file now says GPL 3 or any later version, the owner's choice.
+- `NOTICE.txt` permits sharing BathyModel together with Microsoft's runtime files.
+- The DejaVu licence is complete, with its Arev part. README updated for 1.4.
+
+---
+
 ## 1.4 phase 4: preview (2027-01-01)
 
 **Added**

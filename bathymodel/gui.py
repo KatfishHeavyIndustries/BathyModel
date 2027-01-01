@@ -1,5 +1,6 @@
 # BathyModel — © Katfish Heavy Industries
-# Licensed under the GNU GPL version 3; see LICENSE.
+# Licensed under the GNU GPL version 3 or later, with an additional permission
+# under section 7 for Microsoft's runtime libraries; see NOTICE.txt and LICENSE.
 """Tkinter interface. Collects settings, runs the pipeline and shows its log."""
 
 import base64
@@ -104,6 +105,18 @@ def _load_presets() -> dict:
 def _save_presets(presets: dict):
     with open(_presets_path(), 'w', encoding='utf-8') as f:
         json.dump(presets, f, indent=2)
+
+
+_ABOUT = f"""BathyModel {__version__}
+Copyright (C) 2026 Katfish Heavy Industries
+
+BathyModel is free software under the GNU General Public License, version 3 or later. \
+You may share and change it under that licence. It comes with no warranty.
+
+Source code: https://github.com/KatfishHeavyIndustries/BathyModel
+
+The Windows download holds the full terms in LICENSE.txt and NOTICE.txt, and the licences \
+of the libraries it uses in THIRD-PARTY-LICENSES.txt."""
 
 
 def launch_gui():
@@ -379,6 +392,7 @@ def launch_gui():
             self.open_btn = ttk.Button(btn_frame, text="Open Output File",
                                        command=self._open_output, state="disabled")
             self.open_btn.grid(row=0, column=2, padx=10)
+            ttk.Button(btn_frame, text="About", command=self._about).grid(row=0, column=3, padx=10)
 
             # ── Log ───────────────────────────────────────────────────────────
             fr5 = ttk.LabelFrame(self, text="Log")
@@ -391,6 +405,10 @@ def launch_gui():
             self.log.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
             self.minsize(580, 540)
             self._fit_to_screen()
+
+        def _about(self):
+            from tkinter import messagebox
+            messagebox.showinfo("About BathyModel", _ABOUT, parent=self)
 
         def _open_output(self):
             path = self._last_output

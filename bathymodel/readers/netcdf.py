@@ -1,5 +1,6 @@
 # BathyModel — © Katfish Heavy Industries
-# Licensed under the GNU GPL version 3; see LICENSE.
+# Licensed under the GNU GPL version 3 or later, with an additional permission
+# under section 7 for Microsoft's runtime libraries; see NOTICE.txt and LICENSE.
 """
 NetCDF grids (.nc), such as EMODnet, GEBCO and NOAA elevation models.
 Version 4 files are HDF5 inside and are read with h5py; older ones with scipy.

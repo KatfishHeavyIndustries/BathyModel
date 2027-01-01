@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-BathyModel v1.3
-Facility-scale bathymetric survey to 3D-printable STL converter.
+BathyModel v1.4
+Bathymetric survey to 3D-printable STL converter.
 
 Copyright (C) 2026 Katfish Heavy Industries
 
@@ -18,22 +18,21 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+Additional permission under GNU GPL version 3 section 7 covers combining it
+with Microsoft's runtime libraries; see NOTICE.txt.
+
 Design: Katfish
 
-Optimised for facility-level surveys (individual piers, berths, slips).
-Not intended for portfolio or city-scale datasets.
-
-Usage (CLI):
-    python BathyModel.py input.xyz "Label Text" output.stl [nominal_spacing]
-        [--units auto|ft|m] [--z-values auto|depth|elevation]
-
-Usage (GUI):
+Usage (window):
     python BathyModel.py
+
+Usage (command line; --help lists every option):
+    python BathyModel.py survey.xyz "Label" output.stl [spacing]
 
 The code lives in the bathymodel/ package; this file only starts it.
 
 Dependencies:
-    pip install numpy scipy pillow pypdf h5py rasterio
+    pip install -r requirements.txt
 """
 
 import sys
