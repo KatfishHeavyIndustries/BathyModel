@@ -25,6 +25,9 @@ def cli_main(argv=None):
                    help='whether z is positive down or positive up')
     p.add_argument('--size', type=float, default=MAX_DIM_MM, metavar='MM',
                    help='longest side of the model in mm (default: %(default)g)')
+    p.add_argument('--relief', type=float, metavar='MM',
+                   help='height from the deepest to the shallowest point in mm '
+                        '(default: 3 times exaggeration)')
     args = p.parse_args(argv)
 
     # Log symbols such as ✓ must not stop a run when Windows output is redirected
@@ -42,6 +45,6 @@ def cli_main(argv=None):
     try:
         run(args.input, args.label, out_file,
             Settings(nom_ft=args.spacing, units=args.units, z_values=args.z_values,
-                     model_mm=args.size))
+                     model_mm=args.size, relief_mm=args.relief))
     except InputError as e:
         sys.exit(f"ERROR: {e}")

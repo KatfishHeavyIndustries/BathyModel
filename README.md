@@ -2,10 +2,10 @@
 
 **© Katfish Heavy Industries**
 
-Facility-scale bathymetric survey to 3D-printable STL converter.
+Bathymetric survey to 3D-printable STL converter.
 
-Optimised for individual piers, berths, slips, and harbour approaches.
-Not intended for portfolio or city-scale datasets.
+Made for surveys of any extent, from a single pier to a whole bay. Choose the model
+size to suit, and split large models into tiles.
 
 ---
 
@@ -119,7 +119,7 @@ python BathyModel.py
 **Command line** (one file; spacing and options are optional):
 
 ```
-python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values depth --size 200
+python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values depth --size 200 --relief 15
 ```
 
 ---
@@ -127,7 +127,7 @@ python BathyModel.py survey.xyz "Label" output.stl 15 --units ft --z-values dept
 ## Quick Start
 
 1. Launch `BathyModel.exe`
-2. Click **Browse…** next to *.XYZ File(s) Location* and select your survey file
+2. Click **Browse…** next to *Survey File(s)* and select your survey file
    — `.xyz`, `.txt`, `.pdf`, `.bag`, `.tif`/`.tiff` and `.nc` are all accepted
 3. The Label and STL output path auto-fill from the filename
 4. Adjust parameters if needed (defaults work well for 15 ft grid files)
@@ -347,7 +347,7 @@ over time.
 
 ### Input section
 
-**.XYZ File(s) Location** — browse to one or more survey files. Accepts
+**Survey File(s)** — browse to one or more survey files. Accepts
 `.xyz`, `.txt`, `.pdf`, `.bag`, `.tif`, `.tiff`, and `.nc`. Multi-select is
 supported for batch or merge processing.
 
@@ -373,15 +373,17 @@ selected. See [Multi-File Merge](#multi-file-merge) below.
 | Preset | — | Load or save a named parameter set. See below. |
 | Model Size (mm) | 200 | Longest side of the finished model, 50 to 1,000. A larger model shows more detail. See [Model size](#model-size). |
 | Z-Height Exaggeration | 3.0 | Vertical scale multiplier. Increase for very flat surveys. |
+| Relief (mm) | blank | Height from the deepest to the shallowest point. Blank = use Z-Height Exaggeration. See [Relief](#relief). |
 | Base Padding Thickness (mm) | 5.0 | Thickness of the flat base below the deepest point. |
 | Edge Filter | 3.0 | Longest triangle edge allowed, as a multiple of point spacing. See [Edge filter](#edge-filter). |
 | Max Resolution (m) | blank | Cap point density for large BAG/GeoTIFF/NetCDF files. Blank = full resolution. Recommend 4–8 for very large VR BAGs. |
 
 **Presets** — the Preset row lets you save the current parameter values under
 a name and reload them in future sessions. Save prompts for a name; Delete
-confirms before removing. Preset values cover model size, Z-exag, base thickness, edge
+confirms before removing. Preset values cover model size, Z-exag, relief, base thickness, edge
 filter, recess depth, font size, and spacing — not label text, which is survey-specific.
-Presets saved before version 1.4 load at 200 mm.
+Presets saved before version 1.4 load at 200 mm with
+Relief blank.
 
 ### Label section
 
@@ -444,6 +446,15 @@ size. As a guide:
 - Flat anchorage/approach surveys: try 6×–10×
 - Active scour zones (e.g. under ferry ramps): 2×–3×
 - Structural surveys with large relief: 1×–2×
+
+### Relief
+
+Instead of guessing an exaggeration, type the height you want from the deepest to the
+shallowest point of the model. The base is added below it: 8 mm of relief on a 5 mm
+base makes a model 13 mm tall. The log gives the exaggeration that was used.
+
+Relief stays the same when Model Size changes, where a fixed exaggeration would make a
+larger model taller. The log suggests setting it when the seabed rises less than 2 mm.
 
 ### Edge filter
 

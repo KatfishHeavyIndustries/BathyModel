@@ -457,3 +457,71 @@ def test_model_size_does_not_change_which_survey_wins(tmp_path, size):
     inside = (both.x > 5.511e5) & (both.x < 5.519e5)
     true   = -depth_at(both.x - 5.5e5, both.y - 4.18e6)
     assert np.median((both.z - true)[inside]) == pytest.approx(9, abs=1.5)
+
+
+# ── Relief ───────────────────────────────────────────────────────────────────
+
+def heights(path):
+    """Height of the base under the deepest point, and of the surface above it."""
+    z = read_stl(path)[:, :, 2]
+    top = z[z > 1e-6]
+    return top.min(), top.max() - top.min()
+
+
+@pytest.mark.parametrize('step', [10, 0.5])       # 0.5 m is thinned, which drops deep points
+@pytest.mark.parametrize('relief', [3., 12.])
+def test_finished_relief_is_what_was_asked_for(tmp_path, step, relief):
+    x, y = patch(0, 301, step)
+    log, out = [], str(tmp_path / 'o.stl')
+    run(utm(tmp_path / 'a.xyz', x, y), '', out, Settings(relief_mm=relief, scale_bar=False), log=log.append)
+    assert heights(out) == pytest.approx((5., relief), abs=0.01)
+    assert any(f'5.0 – {5 + relief:.1f} mm' in line for line in log)
+    assert any('after thinning' in line for line in log) is (step == 0.5)
+
+
+def test_exaggeration_in_the_log_gives_the_same_relief(tmp_path):
+    x, y = patch(0, 301, 10)
+    src, out, log = utm(tmp_path / 'a.xyz', x, y), str(tmp_path / 'o.stl'), []
+    run(src, '', out, Settings(relief_mm=12., scale_bar=False), log=log.append)
+    used = float(next(line for line in log if 'Z range' in line).split('×')[1].split()[0])
+    run(src, '', out, Settings(z_exag=used, scale_bar=False), log=quiet)
+    assert heights(out)[1] == pytest.approx(12., rel=0.01)
+
+
+def test_relief_applies_to_a_merge(tmp_path):
+    from bathymodel.pipeline import run_merged
+    files = [utm(tmp_path / f'{i}.xyz', *patch(x0, x0 + 301, 10)) for i, x0 in enumerate((0, 200))]
+    out = str(tmp_path / 'o.stl')
+    run_merged(files, '', out, Settings(relief_mm=8., scale_bar=False), log=quiet)
+    assert heights(out) == pytest.approx((5., 8.), abs=0.01)
+
+
+def test_flat_survey_builds_with_a_relief_set(tmp_path):
+    x, y = patch(0, 301, 10)
+    log, out = [], str(tmp_path / 'o.stl')
+    run(write(tmp_path / 'a.xyz', x + 5.5e5, y + 4.18e6, np.full(len(x), 12.)), '', out,
+        Settings(relief_mm=8.), log=log.append)
+    assert read_stl(out)[:, :, 2].max() == pytest.approx(5.)
+    assert any('completely flat' in line for line in log) and any('watertight' in line for line in log)
+
+
+@pytest.mark.parametrize('depth, relief, warned', [(0.3, None, True), (0.3, 8., False), (8., None, False)])
+def test_low_relief_suggests_setting_it(tmp_path, depth, relief, warned):
+    x, y = patch(0, 301, 10)
+    log = []
+    run(write(tmp_path / 'a.xyz', x + 5.5e5, y + 4.18e6, 20 + depth * np.sin(x / 60)), '',
+        str(tmp_path / 'o.stl'), Settings(relief_mm=relief), log=log.append)
+    assert any('set Relief' in line for line in log) is warned
+
+
+@pytest.mark.parametrize('relief', [0., -2., float('nan')])
+def test_impossible_relief_is_refused(relief):
+    with pytest.raises(InputError, match='Relief must be greater than 0'):
+        Settings(relief_mm=relief).validate()
+
+
+def test_relief_on_the_command_line(tmp_path):
+    x, y = patch(0, 301, 10)
+    out = str(tmp_path / 'o.stl')
+    cli_main([utm(tmp_path / 'a.xyz', x, y), '', out, '--relief', '7'])
+    assert read_stl(out)[:, :, 2].max() == pytest.approx(12., abs=0.01)

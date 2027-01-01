@@ -21,6 +21,32 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 3: relief in millimetres and window wording (2027-01-01)
+
+**Added**
+- Relief (mm), in the window, in presets and as `--relief`: the height from the deepest
+  to the shallowest point. Blank uses Z-Height Exaggeration as before. The log gives
+  the exaggeration used.
+- The log suggests setting Relief when the seabed rises less than 2 mm.
+
+**Changed**
+- The file box says Survey File(s) instead of .XYZ File(s) Location.
+- The README no longer says the app is not for city-scale surveys.
+- Relief is measured on the finished surface, not on the file as the design had it.
+  Thinning drops the deepest points, which would have left Ems 7% short
+  and the Apr19 channels about 13%.
+
+**Ran on Linux**
+- Test suite: 415 of 415 passed on Python 3.12 and 3.13; 14 are new.
+- With Relief blank, every real file and four merges are identical to the previous version.
+- Ems and the Apr19 channels at 200 and 600 mm, the channel lines, the harbour, CA1B22, and channel lines with
+  the harbour, all set to 8 mm: each comes out at 8.000 mm and watertight.
+- Spacing blank and at 15: the same outline for the piers, the merge check file and the
+  Apr19 channels. The 3 ft harbour file loses 0.5% of its area when left blank.
+- The window on a virtual display.
+
+**Not tested:** the window on Windows.
+
 ## 1.4 phase 2: tile sizes and printer list (2027-01-01)
 
 **Added**

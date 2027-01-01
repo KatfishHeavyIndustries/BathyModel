@@ -13,7 +13,8 @@ from .interpret import interpret
 from .merge import merge_surveys
 from .readers import load_survey
 from .solid import build_solid, recess_cells, solid_triangles, surface_outline
-from .surface import line_spacing, scale_to_model, thin_points, triangulate
+from .surface import (line_spacing, log_heights, scale_to_model, set_relief, thin_points,
+                      triangulate)
 from .survey import project_lonlat
 from .tiling import split_into_tiles
 
@@ -58,9 +59,8 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
     if settings.tile_mm is None and settings.model_mm > MAX_DIM_MM:
         log(f"  ⚠  The model is {settings.model_mm:g} mm across and tiling is off — check that it "
             f"fits your printer, or turn on Split into tiles")
-    if settings.max_height_mm is not None and pts.zn.max() > settings.max_height_mm:
-        log(f"  ⚠  The model is {pts.zn.max():.0f} mm tall, but the printer can only reach "
-            f"{settings.max_height_mm:g} mm — lower Z-Height Exaggeration or Model Size")
+    if settings.relief_mm is None:
+        log_heights(pts, settings.base_mm, settings.z_exag, settings.max_height_mm, log=log)
     if is_merge:
         log("  Pre-thinned merge — skipping auto-thinning")
     else:
@@ -77,6 +77,13 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
             log(f"  Track-line survey detected — lines about {spacing:.0f} {survey.coord_unit} apart")
     good = triangulate(pts, settings.nom_ft, spacing, settings.edge_factor,
                        covered, log=log)
+
+    if settings.relief_mm is not None:
+        pts, factor = set_relief(pts, good, settings.base_mm, settings.relief_mm)
+        if factor is None:
+            log("  ⚠  The seabed is completely flat, so Relief has no effect")
+        log_heights(pts, settings.base_mm, float(f"{settings.z_exag * (factor or 1):.3g}"),
+                    settings.max_height_mm, log=log)
 
     # ── Solid ─────────────────────────────────────────────────────────────────
     log("Building solid ...")

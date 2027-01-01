@@ -2,7 +2,7 @@
 # Licensed under the GNU GPL version 3; see LICENSE.
 """Scale, thin and triangulate a survey into the seafloor surface."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.spatial import Delaunay, KDTree, QhullError
@@ -10,6 +10,7 @@ from scipy.spatial import Delaunay, KDTree, QhullError
 from .config import EDGE_FACTOR, MAX_DIM_MM, InputError
 
 _MAX_EDGE_RATIO = 2.5   # median triangle edge / nearest neighbour; 2.4 for random points
+_LOW_RELIEF_MM  = 2.0   # less than this is hard to see in a print
 
 
 @dataclass
@@ -44,9 +45,35 @@ def scale_to_model(survey, base_mm, z_exag, model_mm=MAX_DIM_MM, log=print):
     _real_per_mm = 1.0 / scale
     _ratio       = _real_per_mm * (1000.0 if survey.coord_unit == "m" else 304.8)
     log(f"  Scale     : 1 mm = {_real_per_mm:.1f} {survey.coord_unit}  (1 : {int(_ratio):,})")
-    log(f"  Z range   : {base_mm:.1f} – {zn.max():.1f} mm  (×{z_exag} exaggeration)")
-    log(f"  Size      : {xn.max():.1f} × {yn.max():.1f} × {zn.max():.1f} mm, base included")
     return ModelPoints(xn, yn, zn, scale)
+
+
+def set_relief(pts, good, base_mm, relief_mm):
+    """
+    Stretch the heights so the finished surface spans relief_mm above the base.
+    Returns the points and how much they were stretched, or None if it is flat.
+
+    Measured on the triangles kept, because thinning drops the deepest points.
+    """
+    used = pts.zn[good]
+    span = used.max() - used.min()
+    if not span > 0:
+        return pts, None
+    factor = relief_mm / span
+    return replace(pts, zn=(pts.zn - used.min()) * factor + base_mm), factor
+
+
+def log_heights(pts, base_mm, z_exag, max_height_mm=None, log=print):
+    """Report the finished size, and heights that would print badly."""
+    top = pts.zn.max()
+    log(f"  Z range   : {base_mm:.1f} – {top:.1f} mm  (×{z_exag} exaggeration)")
+    log(f"  Size      : {pts.xn.max():.1f} × {pts.yn.max():.1f} × {top:.1f} mm, base included")
+    if base_mm < top < base_mm + _LOW_RELIEF_MM:
+        log(f"  ⚠  The seabed rises only {top - base_mm:.1f} mm from deepest to shallowest — "
+            f"set Relief to make it stand out")
+    if max_height_mm is not None and top > max_height_mm:
+        log(f"  ⚠  The model is {top:.0f} mm tall, but the printer can only reach "
+            f"{max_height_mm:g} mm — lower Relief, Z-Height Exaggeration or Model Size")
 
 
 def estimate_spacing(xy, sample=5000):
