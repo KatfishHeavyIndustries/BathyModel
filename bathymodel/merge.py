@@ -13,7 +13,7 @@ from .config import CELL_MM, MAX_DIM_MM, InputError
 from .datum import datum_from_filename
 from .interpret import convert_unit, interpret
 from .readers import load_survey
-from .surface import estimate_spacing, highest_per_cell, survey_spacing
+from .surface import coverage, estimate_spacing, highest_per_cell, survey_spacing
 from .survey import project_lonlat
 
 _COVER_FACTOR   = 1.5   # a survey covers ground within this × its point spacing
@@ -271,11 +271,15 @@ def merge_surveys(file_list, settings, log=print, confirm=lambda message: True):
     if dropped:
         log(f"  Overlap: {dropped:,} deeper points dropped where surveys overlap")
 
-    merged = replace(surveys[0],
-                     x=np.concatenate([s.x for s in kept]),
-                     y=np.concatenate([s.y for s in kept]),
-                     z=np.concatenate([s.z for s in kept]),
-                     spacing=max(map(survey_spacing, surveys, thinned)), datum=None)
+    # Judging every gap by the coarsest survey would fill the gaps in a detailed one
+    spacing = list(map(survey_spacing, surveys, thinned))
+    merged  = replace(surveys[0],
+                      x=np.concatenate([s.x for s in kept]),
+                      y=np.concatenate([s.y for s in kept]),
+                      z=np.concatenate([s.z for s in kept]),
+                      spacing=np.repeat(spacing, list(map(len, kept))),
+                      covered=coverage(thinned, spacing, settings.edge_factor, settings.nom_ft),
+                      datum=None)
     log(f"  Combined: {len(merged):,} points")
-    log(f"  Coarsest survey spacing: {merged.spacing:.1f} {merged.coord_unit}\n")
+    log(f"  Point spacing of each file: {', '.join(f'{v:.1f}' for v in spacing)} {merged.coord_unit}\n")
     return merged

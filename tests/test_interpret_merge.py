@@ -347,3 +347,66 @@ def test_sparse_soundings_do_not_hide_a_detailed_survey(order):
     fine, coarse = (kept[order.index(k)] for k in (0, 1))
     assert len(fine) == len(fx)
     assert len(coarse) == 8 and coarse.z.max() == -19
+
+
+# ── Gaps in merges of detailed and coarse surveys ─────────────────────────────
+
+def merged_surface(tmp_path, monkeypatch, files, **settings):
+    """Seabed centres (x, y) and their areas in metres, from the corner of the merge, and the log."""
+    from bathymodel import pipeline
+    seen, log, original = {}, [], pipeline.triangulate
+
+    def spy(pts, *args, **kwargs):
+        seen['pts'], seen['good'] = pts, original(pts, *args, **kwargs)
+        return seen['good']
+    monkeypatch.setattr(pipeline, 'triangulate', spy)
+    pipeline.run_merged(files, '', str(tmp_path / 'o.stl'), Settings(**settings), log=log.append)
+    assert any('watertight' in line for line in log) and not any('open edges' in line for line in log)
+    p, g = seen['pts'], seen['good']
+    x, y = p.xn[g] / p.scale, p.yn[g] / p.scale
+    area = np.abs((x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (x[:, 2] - x[:, 0]) * (y[:, 1] - y[:, 0])) / 2
+    return x.mean(1), y.mean(1), area, log
+
+
+def utm(path, x, y):
+    return write(path, x + 5.5e5, y + 4.18e6, depth_at(x, y))
+
+
+@pytest.mark.parametrize('order', [(0, 1), (1, 0)])
+def test_coarse_survey_does_not_fill_a_gap_in_a_detailed_one(tmp_path, monkeypatch, order):
+    """A 300 m gap in a 20 m survey, with a 230 m survey alongside that joins on."""
+    x, y = patch(0, 1801, 20, y1=1201)
+    gap  = (x > 700) & (x < 1000) & (y > 300)
+    cx, cy = patch(1900, 3800, 230, y1=1201)
+    files = [utm(tmp_path / 'fine.xyz', x[~gap], y[~gap]), utm(tmp_path / 'coarse.xyz', cx, cy)]
+    px, py, area, log = merged_surface(tmp_path, monkeypatch, [files[k] for k in order])
+    assert area[(px > 710) & (px < 990) & (py > 320)].sum() == 0
+    assert area[(px > 1805) & (px < 1895)].sum() > 50_000       # the two still join
+    assert not any('separate pieces' in line for line in log)
+
+
+def test_ragged_edge_of_a_detailed_survey_leaves_no_holes_in_a_coarse_one(tmp_path, monkeypatch):
+    """As CA1B22 does over H13541: the coarse survey covers the notches in the detailed one."""
+    cx, cy = patch(0, 2301, 230, y1=2301)
+    x, y   = patch(600, 1701, 20, y1=1701)
+    notch  = (y < 600) | ((x % 220 < 130) & (y > 1300))
+    files  = [utm(tmp_path / 'fine.xyz', x[~notch], y[~notch]), utm(tmp_path / 'coarse.xyz', cx, cy)]
+    _, _, area, _ = merged_surface(tmp_path, monkeypatch, files)
+    assert area.sum() == pytest.approx(2300 ** 2, rel=1e-6)
+
+
+def test_nominal_spacing_still_widens_the_gaps_that_are_bridged(tmp_path, monkeypatch):
+    x, y   = patch(0, 1001, 20, y1=601)
+    gap    = (x > 400) & (x < 520)
+    cx, cy = patch(1050, 2000, 50, y1=601)
+    files  = [utm(tmp_path / 'fine.xyz', x[~gap], y[~gap]), utm(tmp_path / 'coarse.xyz', cx, cy)]
+    for nominal, filled in ((None, False), (60., True)):
+        px, _, area, _ = merged_surface(tmp_path, monkeypatch, files, nom_ft=nominal)
+        assert bool(area[(px > 420) & (px < 500)].sum() > 0) is filled
+
+
+def test_coverage_ignores_surveys_with_no_area():
+    from bathymodel.surface import coverage
+    line = Survey(np.arange(5.), np.zeros(5), np.zeros(5), 'm')
+    pair = Survey(np.arange(2.), np.zeros(2), np.zeros(2), 'm')
+    assert not coverage([line, pair], [1., 0.])(np.array([1.]), np.array([0.])).any()

@@ -3,7 +3,7 @@
 """The point cloud that readers produce and the pipeline consumes."""
 
 from dataclasses import dataclass, replace
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -24,7 +24,8 @@ class Survey:
     z_is: Optional[str] = None         # "depth" (positive down) or "elevation" (positive up)
     lonlat: bool = False               # x, y are longitude and latitude in degrees
     crs: Optional[str] = None          # coordinate system, when the file names one
-    spacing: Optional[float] = None    # coarsest point spacing; set when surveys are merged
+    spacing: Optional[np.ndarray] = None   # in a merge, the point spacing of each point's own survey
+    covered: Optional[Callable] = None     # in a merge, (x, y) -> where a survey has seabed on its own
     datum: Optional[str] = None        # vertical datum, when the file names one; see datum.py
 
     def __len__(self):

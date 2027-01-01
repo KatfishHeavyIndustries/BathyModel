@@ -59,12 +59,18 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
         log("  Pre-thinned merge — skipping auto-thinning")
     else:
         pts = thin_points(pts, settings.cell_mm, log=log)
-    spacing = survey.spacing
-    if not is_merge:
+    spacing, covered = survey.spacing, None
+    if is_merge:
+        x0, y0 = survey.x.min(), survey.y.min()
+
+        def covered(xn, yn):
+            return survey.covered(xn / pts.scale + x0, yn / pts.scale + y0)
+    else:
         spacing = line_spacing(survey.x, survey.y)
         if spacing is not None:
             log(f"  Track-line survey detected — lines about {spacing:.0f} {survey.coord_unit} apart")
-    good = triangulate(pts, settings.nom_ft, spacing, settings.edge_factor, log=log)
+    good = triangulate(pts, settings.nom_ft, spacing, settings.edge_factor,
+                       covered, log=log)
 
     # ── Solid ─────────────────────────────────────────────────────────────────
     log("Building solid ...")
