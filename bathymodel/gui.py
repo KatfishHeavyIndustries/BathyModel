@@ -14,7 +14,7 @@ import threading
 import traceback
 
 from . import __version__
-from .config import EDGE_FACTOR, MAX_DIM_MM, InputError, Settings
+from .config import EDGE_FACTOR, MAX_DIM_MM, PRINTERS, InputError, Settings
 from .paths import get_base_dir, get_data_dir
 from .pipeline import run, run_merged
 
@@ -26,6 +26,7 @@ _ICON_B64 = "AAABAAEAEBAAAAAAIAB5AwAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAA
 
 _UNITS    = {'Auto': 'auto', 'Feet': 'ft', 'Metres': 'm',
              'Latitude, Longitude': 'latlon', 'Longitude, Latitude': 'lonlat'}
+_CUSTOM   = 'Custom'   # the printer list's entry for typing any tile size
 _Z_VALUES = {'Auto': 'auto', 'Depths': 'depth', 'Elevations': 'elevation'}
 
 
@@ -281,26 +282,45 @@ def launch_gui():
                             command=self._on_tile_toggle).grid(
                 row=0, column=0, columnspan=2, sticky="w", **pad)
 
-            ttk.Label(self._tiling_frame, text="Tile size (mm):",
+            ttk.Label(self._tiling_frame, text="Printer:",
                       width=LABEL_W, anchor="w").grid(row=1, column=0, sticky="w", **pad)
-            self._tile_size_var = tk.StringVar(value="190")
-            self._tile_size_entry = ttk.Entry(self._tiling_frame,
-                                              textvariable=self._tile_size_var,
-                                              width=ENTRY_W, justify="center")
-            self._tile_size_entry.grid(row=1, column=1, sticky="w", **pad)
+            self._printer_var = tk.StringVar(value=next(iter(PRINTERS)))
+            self._printer_cb = ttk.Combobox(self._tiling_frame, textvariable=self._printer_var,
+                                            values=[*PRINTERS, _CUSTOM], width=20)
+            self._printer_cb.grid(row=1, column=1, sticky="w", **pad)
+            self._printer_cb.bind("<<ComboboxSelected>>", self._on_tile_toggle)
+            ttk.Label(self._tiling_frame, text="(sets the tile size; choose Custom to type your own)",
+                      anchor="w").grid(row=1, column=2, columnspan=2, sticky="w", **pad)
+
+            ttk.Label(self._tiling_frame, text="Tile width (mm):",
+                      width=LABEL_W, anchor="w").grid(row=2, column=0, sticky="w", **pad)
+            self._tile_width_var = tk.StringVar()
+            self._tile_width_entry = ttk.Entry(self._tiling_frame,
+                                               textvariable=self._tile_width_var,
+                                               width=ENTRY_W, justify="center")
+            self._tile_width_entry.grid(row=2, column=1, sticky="w", **pad)
+            ttk.Label(self._tiling_frame, text="Tile depth (mm):",
+                      width=COL2_W, anchor="w").grid(row=2, column=2, sticky="w", **pad)
+            self._tile_depth_var = tk.StringVar()
+            self._tile_depth_entry = ttk.Entry(self._tiling_frame,
+                                               textvariable=self._tile_depth_var,
+                                               width=ENTRY_W, justify="center")
+            self._tile_depth_entry.grid(row=2, column=3, sticky="e", **pad)
 
             ttk.Label(self._tiling_frame, text="Pin diameter (mm):",
-                      width=COL2_W, anchor="w").grid(row=1, column=2, sticky="w", **pad)
+                      width=COL2_W, anchor="w").grid(row=3, column=2, sticky="w", **pad)
             self._tile_pin_var = tk.StringVar(value="3.0")
             self._tile_pin_entry = ttk.Entry(self._tiling_frame,
                                              textvariable=self._tile_pin_var,
                                              width=ENTRY_W, justify="center")
-            self._tile_pin_entry.grid(row=1, column=3, sticky="e", **pad)
+            self._tile_pin_entry.grid(row=3, column=3, sticky="e", **pad)
 
-            self._tile_pins_var = tk.BooleanVar(value=True)
-            ttk.Checkbutton(self._tiling_frame, text="Alignment pins",
-                            variable=self._tile_pins_var).grid(
-                row=2, column=0, columnspan=2, sticky="w", **pad)
+            self._tile_pins_var = tk.BooleanVar(value=False)
+            self._tile_pins_cb = ttk.Checkbutton(self._tiling_frame, text="Alignment pins",
+                                                 variable=self._tile_pins_var,
+                                                 command=self._on_tile_toggle)
+            self._tile_pins_cb.grid(
+                row=3, column=0, columnspan=2, sticky="w", **pad)
             self._on_tile_toggle()   # set initial entry states
 
             # ── Output ────────────────────────────────────────────────────────
@@ -435,12 +455,19 @@ def launch_gui():
                 self._on_tile_toggle()             # grey out sub-fields
             self._fit_to_screen()
 
-        def _on_tile_toggle(self):
-            """Enable/disable tile sub-fields based on the 'Split into tiles' checkbox."""
-            enabled = self._tile_enable_var.get()
-            state = "normal" if enabled else "disabled"
-            self._tile_size_entry.configure(state=state)
-            self._tile_pin_entry.configure(state=state)
+        def _on_tile_toggle(self, _event=None):
+            """Fill in the printer's tile size, and enable only the fields that apply."""
+            tiled   = self._tile_enable_var.get()
+            printer = PRINTERS.get(self._printer_var.get())
+            if printer:
+                self._tile_width_var.set(f"{printer[0]:g}")
+                self._tile_depth_var.set(f"{printer[1]:g}")
+            self._printer_cb.configure(state="readonly" if tiled else "disabled")
+            for widget, enabled in ((self._tile_width_entry, not printer),
+                                    (self._tile_depth_entry, not printer),
+                                    (self._tile_pins_cb, True),
+                                    (self._tile_pin_entry, self._tile_pins_var.get())):
+                widget.configure(state="normal" if tiled and enabled else "disabled")
 
         # ── Preset methods (Feature 4) ─────────────────────────────────────────
 
@@ -528,6 +555,7 @@ def launch_gui():
 
             p = {k: v.get() for k, v in self.param_vars.items()}
             tiled = self._tile_enable_var.get()
+            printer = PRINTERS.get(self._printer_var.get()) if tiled else None
             return Settings(
                 nom_ft           = number(self.spacing_var.get(), "Nominal Grid Spacing", blank=[None]),
                 base_mm          = number(p["base_mm"], "Base Padding Thickness"),
@@ -540,11 +568,12 @@ def launch_gui():
                 z_values         = _Z_VALUES[self._z_var.get()],
                 scale_bar        = bool(self._scale_bar_var.get()),
                 min_resolution_m = number(self._maxres_var.get(), "Max Resolution", blank=[None]),
-                tile_mm          = (number(self._tile_size_var.get(), "Tile size", blank=[190.0])
-                                    if tiled else None),
+                tile_mm          = number(self._tile_width_var.get(), "Tile width") if tiled else None,
+                tile_depth_mm    = number(self._tile_depth_var.get(), "Tile depth") if tiled else None,
+                max_height_mm    = printer[2] if printer else None,
                 tile_pins        = bool(self._tile_pins_var.get()),
                 tile_pin_diameter_mm = (number(self._tile_pin_var.get(), "Pin diameter", blank=[3.0])
-                                        if tiled else 3.0),
+                                        if tiled and self._tile_pins_var.get() else 3.0),
             )
 
         def _finished(self, output=None):

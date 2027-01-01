@@ -58,6 +58,9 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
     if settings.tile_mm is None and settings.model_mm > MAX_DIM_MM:
         log(f"  ⚠  The model is {settings.model_mm:g} mm across and tiling is off — check that it "
             f"fits your printer, or turn on Split into tiles")
+    if settings.max_height_mm is not None and pts.zn.max() > settings.max_height_mm:
+        log(f"  ⚠  The model is {pts.zn.max():.0f} mm tall, but the printer can only reach "
+            f"{settings.max_height_mm:g} mm — lower Z-Height Exaggeration or Model Size")
     if is_merge:
         log("  Pre-thinned merge — skipping auto-thinning")
     else:
@@ -91,7 +94,7 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
         tiles = {(1, 1): solid}
     else:
         log("Tiling model ...")
-        tiles = split_into_tiles(solid, settings.tile_mm,
+        tiles = split_into_tiles(solid, settings.tile_mm, settings.tile_depth_mm,
                                  settings.tile_pin_diameter_mm if settings.tile_pins else 0.0,
                                  log=log)
         if len(tiles) == 1:

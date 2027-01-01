@@ -11,15 +11,13 @@ from .solid import manifold3d
 PIN_CLEARANCE_MM = 0.2   # socket radius beyond the pin's, so printed parts fit
 _PIN_WALL_MM     = 0.6   # kept around a socket; lets a 3 mm pin fit the 5 mm base
 _SEGMENTS        = 32
+_SMALL_TILE_MM   = 10.0  # a tile narrower than this is hard to print and easy to lose
 
 
-def tile_counts(width, depth, tile_mm, pin_mm):
-    """Columns and rows needed so each tile, with its pin, fits within tile_mm."""
-    if width <= tile_mm and depth <= tile_mm:
-        return 1, 1
-    room = tile_mm - pin_mm / 2
-    return tuple(1 if size <= tile_mm else math.ceil(size / room - 1e-9)
-                 for size in (width, depth))
+def tile_counts(width, depth, tile_width, tile_depth, pin_mm):
+    """Columns and rows needed so each tile, with its pin, fits within the tile size."""
+    return tuple(1 if size <= tile else math.ceil(size / (tile - pin_mm / 2) - 1e-9)
+                 for size, tile in ((width, tile_width), (depth, tile_depth)))
 
 
 def _pin_positions(solid, axis, value, span, pin_r):
@@ -82,23 +80,38 @@ def _slabs(solid, axis, edges):
     return slabs + [solid]
 
 
-def split_into_tiles(solid, tile_mm, pin_mm=0.0, log=print):
+def split_into_tiles(solid, tile_width, tile_depth=None, pin_mm=0.0, log=print):
     """
-    Divide a solid into equal tiles no larger than tile_mm, pins included.
+    Divide a solid into equal tiles no larger than tile_width by tile_depth, pins
+    included, or turned a quarter if that takes fewer. No tile_depth means square.
     pin_mm is the pin diameter, or 0 for plain joints.
     Returns {(row, column): solid}, numbered from 1, leaving out empty tiles.
     """
     box = solid.bounding_box()
     width, depth = box[3], box[4]
-    n_cols, n_rows = tile_counts(width, depth, tile_mm, pin_mm)
+    tile_depth     = tile_depth or tile_width
+    n_cols, n_rows = tile_counts(width, depth, tile_width, tile_depth, pin_mm)
+    turned         = tile_counts(width, depth, tile_depth, tile_width, pin_mm)
+    sideways       = turned[0] * turned[1] < n_cols * n_rows
+    if sideways:
+        n_cols, n_rows = turned
     if n_cols == n_rows == 1:
+        if sideways:
+            log("  Turn the model a quarter turn to fit the bed")
         return {(1, 1): solid}
     log(f"  Tiling: {n_rows} × {n_cols} tiles of {width / n_cols:.0f} × {depth / n_rows:.0f} mm")
+    if sideways:
+        log("  Turn each tile a quarter turn to fit the bed")
     xs = np.linspace(0, width, n_cols + 1)
     ys = np.linspace(0, depth, n_rows + 1)
     tiles = {(r, c): tile
              for c, column in enumerate(_slabs(solid, 0, xs), 1)
              for r, tile in enumerate(_slabs(column, 1, ys), 1) if not tile.is_empty()}
+    for (r, c), tile in tiles.items():
+        b = tile.bounding_box()
+        if min(b[3] - b[0], b[4] - b[1]) < _SMALL_TILE_MM:
+            log(f"  ⚠  Tile {r}_{c} is only {b[3] - b[0]:.1f} × {b[4] - b[1]:.1f} mm — if that is "
+                f"too small to print, change Model Size or the tile size a little")
     if pin_mm <= 0:
         return tiles
 
