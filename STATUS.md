@@ -5,7 +5,8 @@ San Francisco pier, harbour and channel surveys, real NOAA files and made-up dat
 It has also been run from source on Windows 10, including with a real VR BAG.
 Version 1.3 models have been checked in a slicer by the owner. None has been printed
 yet, but no problem is expected.
-**Nothing has been tested as a packaged Windows app.**
+The packaged Windows app is tried automatically on GitHub. **Nobody has used it on a
+Windows PC yet.**
 
 ## Known broken now
 
@@ -18,6 +19,36 @@ yet, but no problem is expected.
 | A NetCDF or GeoTIFF that labels depths as heights cannot be corrected in a merge, only on its own with Z Values | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
+
+---
+
+## 1.4 phase 5: Windows app and licences (2027-01-01)
+
+**Added**
+- GitHub builds the Windows app from a clean setup with recorded library versions, checks
+  what is inside it, tries it on Windows and keeps the zip for 30 days. Nothing is published.
+- The zip holds `LICENSE.txt`, `NOTICE.txt` and `THIRD-PARTY-LICENSES.txt`, which is made
+  from the contents of the app and links to the exact source.
+- An About button. Tests that drive the window.
+
+**Changed**
+- Version 1.4. Every file now says GPL 3 or any later version, the owner's choice.
+- `NOTICE.txt` permits sharing BathyModel together with Microsoft's runtime files.
+- The DejaVu licence is complete, with its Arev part. README updated for 1.4.
+
+**Ran on GitHub's Windows machine**
+- The app made the same models as the source, byte for byte, from made-up `.xyz`, BAG,
+  GeoTIFF (in metres and in degrees) and NOAA PDF files. Its window opened.
+- Everything inside the app was accounted for: 11 Python packages and the libraries they
+  bring, Python itself and Microsoft's runtime files. The zip is 99 MB.
+
+**Ran on Linux**
+- Test suite: 460 of 460 passed on Python 3.12; 3 are new and drive the window. GitHub's
+  Windows and Linux runs on 3.13 passed all 460 too.
+
+**Not tested**
+- The packaged app with real surveys, and its buttons. Only the source version's buttons
+  are tested. Windows' warning about unsigned apps was not seen.
 
 ---
 

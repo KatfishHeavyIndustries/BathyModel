@@ -1,0 +1,15 @@
+# The exact versions the Windows app is built and tested with.
+# The first seven are what BathyModel uses; the rest are needed by rasterio.
+numpy==2.6.0
+scipy==1.18.1
+pillow==13.0.0
+manifold3d==4.0.0
+pypdf==7.4.2
+h5py==3.16.0
+rasterio==1.5.2
+affine==3.0.1
+attrs==26.2.0
+certifi==2026.11.20
+click==8.5.1
+colorama==0.4.6; sys_platform == "win32"
+pyparsing==3.3.4

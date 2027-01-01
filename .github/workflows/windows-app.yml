@@ -1,0 +1,45 @@
+name: Windows app
+
+# Builds the download and keeps it with the run for 30 days. It publishes nothing.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and try the Windows app
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The real commit, not GitHub's temporary merge, so that its source can be found later
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.17'
+      - name: Make an empty Python environment
+        run: |
+          python -m venv build-env
+          build-env\Scripts\python -m pip install -r requirements-build.txt
+          build-env\Scripts\python -m pip check
+      - name: Build the app
+        run: build-env\Scripts\pyinstaller --noconfirm BathyModel.spec
+      - name: Check the contents, add the licences and zip
+        run: build-env\Scripts\python release\package.py
+      - name: Try the app
+        run: build-env\Scripts\python release\try_app.py (Get-Item dist\*-windows.zip).FullName
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BathyModel-windows
+          path: |
+            dist/*-windows.zip
+            dist/contents.txt
+            dist/window.png
+          retention-days: 30

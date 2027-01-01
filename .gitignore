@@ -27,3 +27,5 @@ BathyModel_history.log
 
 # Test cache
 .pytest_cache/
+
+build-env/
