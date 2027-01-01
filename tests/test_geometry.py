@@ -154,22 +154,10 @@ def test_sliver_with_unreliable_direction_does_not_break_the_surface():
 
 def surveyed_area(x, y, edge_factor=3.0):
     """Area the pipeline covers for these points, in survey units."""
-    import bathymodel.pipeline as pipeline
+    from bathymodel.pipeline import shape_surface
     from bathymodel.survey import Survey
-    seen, original = {}, pipeline.triangulate
-
-    def spy(pts, *args, **kwargs):
-        seen['pts'], seen['good'] = pts, original(pts, *args, **kwargs)
-        raise StopIteration
-    pipeline.triangulate = spy
-    try:
-        pipeline._convert(Survey(x, y, -5 - np.sin(x / 50), 'm'), '', 'unused.stl',
-                          Settings(edge_factor=edge_factor), quiet)
-    except StopIteration:
-        pass
-    finally:
-        pipeline.triangulate = original
-    p, g = seen['pts'], seen['good']
+    surface = shape_surface(Survey(x, y, -5 - np.sin(x / 50), 'm'), Settings(edge_factor=edge_factor), quiet)
+    p, g = surface.pts, surface.good
     a, b, c = (np.column_stack([p.xn, p.yn])[g[:, k]] / p.scale for k in range(3))
     return np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]).sum() / 2
 

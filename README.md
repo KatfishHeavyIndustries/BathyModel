@@ -407,6 +407,13 @@ name, the second is numbered, such as `Pier (2).stl`.
 
 ### Buttons
 
+**Preview** — shows the model from above before anything is written. Blue is deep and
+yellow is shallow, so an upside-down survey is easy to spot. It lists the model size,
+total height, relief, exaggeration and number of tiles, and draws where tiles are cut.
+Not available when several files are made into separate models. If you then press
+Generate STL without changing the files or anything that shapes the seabed, the survey
+is not loaded again.
+
 **Generate STL ▶** — starts processing. The button is disabled during the run.
 Multiple files run sequentially in a background thread; the GUI stays responsive.
 

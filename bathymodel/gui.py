@@ -2,8 +2,10 @@
 # Licensed under the GNU GPL version 3; see LICENSE.
 """Tkinter interface. Collects settings, runs the pipeline and shows its log."""
 
+import base64
 import dataclasses
 import datetime
+import io
 import json
 import math
 import os
@@ -16,7 +18,7 @@ import traceback
 from . import __version__
 from .config import EDGE_FACTOR, MAX_DIM_MM, PRINTERS, Cancelled, InputError, Settings
 from .paths import get_base_dir, get_data_dir
-from .pipeline import run, run_merged
+from .pipeline import build_model, fit_warnings, make_surface, surface_key
 
 
 # ── embedded icon (base64) ───────────────────────────────────────────────────
@@ -118,11 +120,13 @@ def launch_gui():
             self._merge_var   = tk.IntVar(value=0)  # 0=batch, 1=merge
             self._last_output = None
             self._cancelled   = threading.Event()
+            self._surface     = None, None    # the last key and surface, for the next job to reuse
+            self._preview_win = None
             self._presets     = _load_presets()
 
             # ── Icon (embedded) ───────────────────────────────────────────────
             try:
-                import base64, tempfile
+                import tempfile
                 ico_data  = base64.b64decode(_ICON_B64)
                 tmp       = tempfile.NamedTemporaryFile(delete=False, suffix='.ico')
                 tmp.write(ico_data)
@@ -368,11 +372,13 @@ def launch_gui():
 
             self.run_btn = ttk.Button(btn_frame, text=_GENERATE, command=self._run,
                                       width=len(_GENERATE) + 2)
-            self.run_btn.grid(row=0, column=0, padx=10)
+            self.run_btn.grid(row=0, column=1, padx=10)
+            self.preview_btn = ttk.Button(btn_frame, text="Preview", command=self._preview)
+            self.preview_btn.grid(row=0, column=0, padx=10)
 
             self.open_btn = ttk.Button(btn_frame, text="Open Output File",
                                        command=self._open_output, state="disabled")
-            self.open_btn.grid(row=0, column=1, padx=10)
+            self.open_btn.grid(row=0, column=2, padx=10)
 
             # ── Log ───────────────────────────────────────────────────────────
             fr5 = ttk.LabelFrame(self, text="Log")
@@ -459,6 +465,9 @@ def launch_gui():
             self.label_entry.configure(state=state)
             self.stl_entry.configure(state=state)
             self.stl_browse_btn.configure(state=state)
+            # A batch makes several models, so there is no single one to preview
+            if self.run_btn["text"] == _GENERATE:
+                self.preview_btn.configure(state=state)
 
         def _on_mode_change(self):
             """Called when merge/batch radio changes or when multi-file is first selected."""
@@ -608,7 +617,7 @@ def launch_gui():
         def _finished(self, output=None):
             """Runs in the window's thread when a job ends."""
             self.run_btn.configure(text=_GENERATE, command=self._run, state="normal")
-            self._set_batch_mode(len(self._queue) > 1 and self._merge_var.get() == 0)
+            self._set_batch_mode(len(self._queue) > 1 and not self._is_merge())
             if output:
                 self._last_output = output
             if self._last_output:
@@ -632,6 +641,95 @@ def launch_gui():
             except OSError as e:
                 self.after(0, self._log, f"  ⚠  Could not update the history log: {e}")
 
+        def _is_merge(self):
+            return len(self._queue) > 1 and self._merge_var.get() == 1
+
+        def _make_surface(self, files, settings, merge, keep=True):
+            """
+            The seabed for a job, in its worker thread. Reuses the last one if the files
+            and the settings behind it are unchanged. None if a merge was declined.
+            """
+            key = merge, surface_key(files, settings)
+            if self._surface[0] == key:
+                self._job_log("Using the survey already loaded — nothing that shapes it has changed")
+                return self._surface[1]
+            self._surface = None, None   # free the old one before loading another
+            surface = make_surface(
+                files, settings, self._job_log, merge=merge,
+                confirm=lambda msg: self._ask("Merge Warning", f"{msg}\n\nProceed anyway?"))
+            if keep and surface is not None:
+                self._surface = key, surface
+            return surface
+
+        def _start_job(self, target, *args):
+            """Clear the log and run a job in a worker thread, with Cancel available."""
+            self._cancelled.clear()
+            self.run_btn.configure(text="Cancel", command=self._cancel)
+            self.preview_btn.configure(state="disabled")
+            self.open_btn.configure(state="disabled")
+            self.log.configure(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.configure(state="disabled")
+            threading.Thread(target=target, args=args, daemon=True).start()
+
+        def _preview(self):
+            if not self._queue:
+                self._log("ERROR: No survey file selected.")
+                return
+            try:
+                settings = self._settings()
+                settings.validate()
+            except InputError as e:
+                self._log(f"ERROR: {e}")
+                return
+            room = self.winfo_screenheight() - 360   # the rest of the preview window
+            self._start_job(self._preview_worker, self._queue[:], settings, self._is_merge(),
+                            max(240, min(640, room)))
+
+        def _preview_worker(self, files, settings, merge, longest):
+            from .preview import draw, facts
+            try:
+                surface = self._make_surface(files, settings, merge)
+                if surface is None:
+                    self.after(0, self._log, "Merge cancelled by user.")
+                    return
+                fit_warnings(surface, settings, self._job_log)
+                self._job_log("Drawing preview ...")
+                picture = io.BytesIO()
+                draw(surface, settings, longest).save(picture, 'PNG')
+                title = (f"{len(files)}-file merge" if merge else os.path.basename(files[0]))
+                self.after(0, self._show_preview, title, picture.getvalue(),
+                           facts(surface, settings))
+                self.after(0, self._log, "\n✓ Preview ready — no files written.")
+            except Cancelled:
+                self.after(0, self._log, "\nCancelled. No files were changed.")
+            except InputError as e:
+                self.after(0, self._log, f"ERROR: {e}")
+            except Exception as e:
+                self.after(0, self._log, f"ERROR: {e}\n{traceback.format_exc()}")
+            finally:
+                self.after(0, self._finished)
+
+        def _show_preview(self, title, png, lines):
+            """Show a preview in its own window, in place of any earlier one."""
+            if self._preview_win is not None:
+                self._preview_win.destroy()
+            win = self._preview_win = tk.Toplevel(self)
+            win.title(f"Preview — {title}")
+            win.resizable(False, False)
+            win.picture = tk.PhotoImage(master=win, data=base64.b64encode(png))   # Tk keeps no reference
+            ttk.Label(win, image=win.picture).grid(row=0, column=0, columnspan=2, padx=8, pady=8)
+            for row, (name, value) in enumerate(lines, 1):
+                ttk.Label(win, text=f"{name}:").grid(row=row, column=0, sticky="w", padx=(16, 8))
+                ttk.Label(win, text=value).grid(row=row, column=1, sticky="w")
+            ttk.Label(win, text="Blue is deep and yellow is shallow. If that looks wrong, "
+                                "change Z Values.").grid(
+                row=len(lines) + 1, column=0, columnspan=2, sticky="w", padx=16, pady=(8, 0))
+            ttk.Button(win, text="Close", command=win.destroy).grid(
+                row=len(lines) + 2, column=0, columnspan=2, pady=10)
+            win.columnconfigure(1, weight=1)
+            win.bind("<Escape>", lambda _event: win.destroy())
+
         def _run(self):
             if not self._queue:
                 self._log("ERROR: No survey file selected.")
@@ -649,18 +747,10 @@ def launch_gui():
             except InputError as e:
                 self._log(f"ERROR: {e}")
                 return
-            self._cancelled.clear()
-            self.run_btn.configure(text="Cancel", command=self._cancel)
-            self.open_btn.configure(state="disabled")
-            self.log.configure(state="normal")
-            self.log.delete("1.0", "end")
-            self.log.configure(state="disabled")
-            if len(self._queue) > 1 and self._merge_var.get() == 1:
+            if self._is_merge():
                 # Merge mode — single run with concatenated point cloud
-                threading.Thread(
-                    target=self._run_merge_worker,
-                    args=(self._queue[:], self.label_var.get().strip(), stl_path, settings),
-                    daemon=True).start()
+                self._start_job(self._run_merge_worker, self._queue[:],
+                                self.label_var.get().strip(), stl_path, settings)
             else:
                 # Single file or batch mode
                 if len(self._queue) == 1:
@@ -669,8 +759,7 @@ def launch_gui():
                     stl_dir = get_data_dir('STL Files')
                     jobs = [(path, label_from_stem(os.path.splitext(os.path.basename(path))[0]), stl)
                             for path, stl in zip(self._queue, output_paths(self._queue, stl_dir))]
-                threading.Thread(target=self._run_worker,
-                                 args=(jobs, settings), daemon=True).start()
+                self._start_job(self._run_worker, jobs, settings)
 
         def _run_worker(self, jobs, settings):
             def gui_log(text):
@@ -683,7 +772,8 @@ def launch_gui():
                         gui_log(f"\n── File {idx+1}/{len(jobs)}: "
                                 f"{os.path.basename(xyz)} ──")
                     try:
-                        result = run(xyz, lbl, stl, settings, log=self._job_log)
+                        surface = self._make_surface([xyz], settings, False, keep=len(jobs) == 1)
+                        result = build_model(surface, lbl, stl, settings, log=self._job_log)
                         output = _to_open(result.paths)
                         done += 1
                         self._record({
@@ -730,16 +820,13 @@ def launch_gui():
             def gui_log(text):
                 self.after(0, self._log, text)
 
-            def confirm(msg):
-                return self._ask("Merge Warning", f"{msg}\n\nProceed anyway?")
-
             output = None
             try:
-                result = run_merged(file_list, label, out_stl, settings,
-                                    log=self._job_log, confirm=confirm)
-                if result is None:
+                surface = self._make_surface(file_list, settings, True)
+                if surface is None:
                     gui_log("Merge cancelled by user.")
                     return
+                result = build_model(surface, label, out_stl, settings, log=self._job_log)
                 output = _to_open(result.paths)
                 self._record({
                     'input':  ', '.join(os.path.basename(f) for f in file_list),
