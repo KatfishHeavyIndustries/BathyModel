@@ -34,8 +34,8 @@ yet, but no problem is expected.
 - The program and the stored baseline numbers are unchanged.
 
 **Ran**
-- Baseline tests on Linux: 9 of 9 passed on Python 3.13.
-- On GitHub: waiting for the first run.
+- On GitHub: 276 of 276 passed on Windows and on Linux, none skipped, baseline
+  tests included.
 
 **Not tested:** the real survey files, as the program is unchanged, or a packaged
 Windows app, which is phase 5.
