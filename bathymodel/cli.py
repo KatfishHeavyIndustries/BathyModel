@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 
-from .config import InputError, Settings
+from .config import UNITS, InputError, Settings
 from .paths import get_data_dir
 from .pipeline import run
 
@@ -19,8 +19,8 @@ def cli_main(argv=None):
     p.add_argument('output', nargs='?', help='STL file (default: STL Files folder)')
     p.add_argument('spacing', nargs='?', type=float,
                    help='nominal grid spacing, in survey units')
-    p.add_argument('--units', choices=['auto', 'ft', 'm'], default='auto',
-                   help='units of an .xyz file')
+    p.add_argument('--units', choices=UNITS, default='auto',
+                   help='coordinates of a text file: feet, metres, or degrees in this column order')
     p.add_argument('--z-values', choices=['auto', 'depth', 'elevation'], default='auto',
                    help='whether z is positive down or positive up')
     args = p.parse_args(argv)

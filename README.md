@@ -176,6 +176,24 @@ so:
 For a single file this only affects the scale readout and scale bar. For a merge
 it affects where the files land, so set **Units** if you know them.
 
+**Latitude and longitude** — text files in decimal degrees are recognised with
+commas, spaces or tabs, in either column order, with west as negative or from 0 to
+360. A header that names the columns, such as `lat` and `lon`, is used, and the
+columns can then be anywhere in the file. Depths are taken as metres:
+```
+  Detected Longitude, Latitude in degrees
+  Depths or heights are taken as metres
+```
+Coordinates with fewer than four decimal places are not recognised on their own.
+If either column could be the latitude, as in much of Europe, the log warns and
+takes the longitude first. Positive longitudes that fit the United States are taken
+as west, also with a warning. To settle either, set **Units** to
+**Latitude, Longitude** or **Longitude, Latitude**, in the order of the file's
+columns; the numbers are then used exactly as written.
+
+A model taller than it is wide before exaggeration is refused, as its coordinates
+have been misread.
+
 **Depth direction** — Z may be depths (positive down) or elevations (positive
 up). If every value has the same sign the direction is clear. Coastal files with
 both are judged on where most and the largest values lie, and the log warns if
@@ -192,7 +210,8 @@ latitude,longitude,depth
 37.854329,-122.399506,20.12
 ```
 
-Depths are in metres, positive downward. BathyModel automatically detects the
+Depths are in metres, positive downward. If the values are negative, they are
+taken as heights. BathyModel automatically detects the
 NOAA format from the coordinate ranges, swaps columns to the expected order,
 and projects decimal degrees to metres using an equirectangular approximation
 centred on the survey (accurate to within 0.1% for facility-scale areas).
@@ -204,9 +223,7 @@ The log confirms detection and conversion:
 ✓  Converted: columns remapped (lon, lat, depth), to be projected to metres
 ```
 
-The Nominal Grid Spacing field is cleared automatically when a `.txt` file is
-selected, since the spacing is in metres and auto-estimation is more reliable
-than the foot-based default.
+Leave Nominal Grid Spacing blank for these files, since the spacing is in metres.
 
 ### NOAA GeoImage PDF  (`.pdf`)
 
@@ -336,14 +353,14 @@ supported for batch or merge processing.
 
 **Nominal Grid Spacing** — the survey's point spacing in the file's
 coordinate units (feet for State Plane surveys, metres for UTM/BAG/GeoTIFF).
-Leave at 15 for standard 15×15 ft Shoal Bias files. Leave blank to
-auto-estimate from the data. Cleared automatically for NOAA `.txt`, `.pdf`,
+Starts blank, so it is estimated from the data. Cleared automatically for NOAA `.txt`, `.pdf`,
 `.bag`, `.tif`, `.tiff`, and `.nc` files. Used to set the maximum triangle edge
 length filter; too small causes holes at survey boundaries, too large allows
 phantom triangles spanning gaps.
 
 **Units** and **Z Values** — leave on Auto unless the log warns that it is
-guessing. Units applies to `.xyz` files only. Both go back to Auto when you
+guessing. Units applies to text files only, and can also say that the columns are
+latitude and longitude. Both go back to Auto when you
 choose new files.
 
 **Multi-file mode** — appears automatically when more than one file is
