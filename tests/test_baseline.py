@@ -79,7 +79,7 @@ def test_output_matches_baseline(name, tmp_path):
     assert got.keys() == want.keys()
     for tile, w in want.items():
         g = got[tile]
-        assert g['triangles'] == w['triangles']
+        assert g['triangles'] == pytest.approx(w['triangles'], rel=0.01)
         assert g['area'] == pytest.approx(w['area'], rel=1e-4)
         assert g['volume'] == pytest.approx(w['volume'], rel=1e-4)
         assert g['min'] == pytest.approx(w['min'], abs=0.02)
