@@ -22,7 +22,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.13.18'
+          python-version: '3.13.17'
       - name: Make an empty Python environment
         run: |
           python -m venv build-env
