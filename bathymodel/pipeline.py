@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import List
 
-from .config import MAX_DIM_MM, Settings
+from .config import MAX_DIM_MM, Cancelled, InputError, Settings
 from .export import mesh_check, write_stl
 from .markings import layout_markings
 from .interpret import interpret
@@ -19,6 +19,9 @@ from .survey import project_lonlat
 from .tiling import split_into_tiles
 
 
+_PARTIAL = '.part'   # added to the name of a file until the whole job is ready
+
+
 @dataclass
 class Result:
     triangles: int
@@ -26,7 +29,10 @@ class Result:
 
 
 def run(input_file, label, out_file, settings=Settings(), log=print):
-    """Convert one survey file. log= accepts any callable taking a string."""
+    """
+    Convert one survey file. log= accepts any callable taking a string, and can
+    raise Cancelled to stop the job. No file is changed until all are complete.
+    """
     settings.validate()
     log(f"Loading {input_file} ...")
     survey = load_survey(input_file, log=log,
@@ -48,6 +54,15 @@ def run_merged(file_list, label, out_file, settings=Settings(), log=print,
         return None
     log(f"Loading <{len(file_list)}-file merge> ...")
     return _convert(survey, label, out_file, settings, log, is_merge=True)
+
+
+def _file_step(path, step):
+    """Write or rename a file, explaining a failure the user can fix."""
+    try:
+        step()
+    except OSError as e:
+        raise InputError(f"Could not save {path}: {e.strerror or e}.\n"
+                         "If the file is open in another program, close it and try again.")
 
 
 def _convert(survey, label, out_file, settings, log, is_merge=False):
@@ -108,14 +123,25 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
             log("  Model fits within one tile")
     stem, ext = os.path.splitext(out_file)
     paths, total = [], 0
-    for (row, col), tile in tiles.items():
-        path = out_file if len(tiles) == 1 else f"{stem}_tile_{row}_{col}{ext}"
-        tris = solid_triangles(tile)
-        log(f"Writing {path} ...")
-        log("  " + mesh_check(tris))
-        write_stl(tris, path)
-        paths.append(path)
-        total += len(tris)
+    try:
+        for (row, col), tile in tiles.items():
+            path = out_file if len(tiles) == 1 else f"{stem}_tile_{row}_{col}{ext}"
+            tris = solid_triangles(tile)
+            log(f"Writing {path} ...")
+            log("  " + mesh_check(tris))
+            paths.append(path)
+            _file_step(path, lambda: write_stl(tris, path + _PARTIAL))
+            total += len(tris)
+        # Nothing is logged between these, so a job cannot stop with half a set
+        for path in paths:
+            _file_step(path, lambda: os.replace(path + _PARTIAL, path))
+    finally:
+        for path in paths:
+            if os.path.exists(path + _PARTIAL):
+                os.remove(path + _PARTIAL)
     what = os.path.basename(out_file) if len(tiles) == 1 else f"{len(tiles)} tiles written"
-    log(f"\n✓  {what}  ({total:,} triangles)")
+    try:
+        log(f"\n✓  {what}  ({total:,} triangles)")
+    except Cancelled:
+        pass   # too late: the files are already in place
     return Result(total, paths)

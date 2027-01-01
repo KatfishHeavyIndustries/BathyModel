@@ -402,12 +402,18 @@ Appears when one file is selected, of any type, or when Merge mode is active. Se
 
 **.STL File(s) Output Location** — auto-fills with the survey filename in the
 `STL Files\` folder. In batch mode this field is locked; files are named
-automatically from each input filename.
+automatically from each input filename. If two inputs share a
+name, the second is numbered, such as `Pier (2).stl`.
 
 ### Buttons
 
 **Generate STL ▶** — starts processing. The button is disabled during the run.
 Multiple files run sequentially in a background thread; the GUI stays responsive.
+
+**Cancel** — takes the place of Generate STL while a job runs. The job stops at its next
+step, which can take a few seconds on a large file. A stopped model leaves your STL
+folder as it was, and any earlier file of the same name is untouched. In a batch,
+Cancel stops the rest and keeps the models already finished.
 
 **Open Output File** — opens the most recently completed STL in the system's
 default viewer (e.g. Windows 3D Viewer, PrusaSlicer, Bambu Studio). For a

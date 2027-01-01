@@ -21,6 +21,32 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 4: Cancel button (2027-01-01)
+
+**Added**
+- Generate STL becomes Cancel while a job runs. The job stops at its next step. In a
+  batch, the models already finished are kept.
+
+**Changed**
+- Files are written under a temporary name and put in place only when the whole model is
+  finished, so a stopped or failed job leaves earlier models as they were.
+
+**Fixed**
+- Two batch files with the same name overwrote each other's STL. The second is now
+  numbered.
+- A model was reported as failed when only the history log could not be written.
+- A full disk or an STL open in another program gives a plain message.
+
+**Ran on Linux**
+- Test suite: 421 of 421 passed on Python 3.12 and 3.13; 6 are new. They stop a single,
+  a tiled and a merged job at every step, and compare the output folder each time.
+- The window on a virtual display: cancelling CA1B22, a batch on its third file and a
+  merge, then a normal job straight after.
+- The longest wait before a stop took effect would be 7 seconds for a 3.9 million point
+  file, and 11 seconds for CA1B22 at 1,000 mm.
+
+**Not tested:** the window on Windows, or an STL really open in a Windows slicer.
+
 ## 1.4 phase 3: relief in millimetres and window wording (2027-01-01)
 
 **Added**
