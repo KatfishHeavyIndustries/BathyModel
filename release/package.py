@@ -73,7 +73,7 @@ NATIVE = {
 # Covered by the licence of the package that holds them, or by NOTICE.txt
 OPENBLAS  = re.compile(r'(lib)?scipy_openblas')
 MICROSOFT = re.compile(r'(msvcp140|vcruntime140|concrt140|ucrtbase|api-ms-win-)', re.I)
-# Python for Windows: its LICENSE.txt covers these too
+# Python for Windows: python_licenses() covers these
 PYTHON = re.compile(r'(python3\d*|libcrypto-3|libssl-3|libffi-8|sqlite3|tcl86t|tk86t|zlib1)\.dll$', re.I)
 PYTHON_DATA = ('_tcl_data/', '_tk_data/', 'tcl8/', 'base_library.zip')
 
@@ -160,19 +160,23 @@ def package_licenses(name):
     return texts
 
 
-def python_license():
+def python_licenses():
+    """Python's own licence, then those of what it brings along, which its file leaves out."""
     for folder in (sys.base_prefix, os.path.dirname(os.__file__)):
         path = os.path.join(folder, 'LICENSE.txt')
         if os.path.exists(path):
-            with open(path, encoding='utf-8', errors='replace') as f:
-                text = f.read().strip()
-            # Python for Windows adds the terms of what it brings along
-            missing = [name for name in ('Microsoft Distributable Code', 'OpenSSL', 'libffi', 'Tcl')
-                       if name.lower() not in text.lower()]
-            if missing and sys.platform == 'win32':
-                raise SystemExit(f'ERROR: {path} says nothing about ' + ', '.join(missing))
-            return text
-    raise SystemExit('ERROR: Python\'s LICENSE.txt was not found')
+            break
+    else:
+        raise SystemExit("ERROR: Python's LICENSE.txt was not found")
+    texts = []
+    for path in (path, *(os.path.join(LICENSES, n) for n in ('python-parts.txt', 'tcl-tk.txt'))):
+        with open(path, encoding='utf-8', errors='replace') as f:
+            texts.append(f.read().strip())
+    missing = [name for name in ('Microsoft Distributable Code', 'OpenSSL', 'libffi', 'Tcl', 'bzip2', 'expat')
+               if name.lower() not in '\n'.join(texts).lower()]
+    if missing and sys.platform == 'win32':
+        raise SystemExit("ERROR: Python's licences say nothing about " + ', '.join(missing))
+    return texts
 
 
 def third_party(packages, native, commit):
@@ -186,7 +190,7 @@ def third_party(packages, native, commit):
     add(f'Python {platform.python_version()}, with Tcl/Tk, OpenSSL, libffi, SQLite and others',
         'PSF License 2, and those listed in its text',
         f'https://www.python.org/downloads/release/python-{platform.python_version().replace(".", "")}/',
-        [python_license()])
+        python_licenses())
     for name in sorted(packages):
         meta = metadata.metadata(name)
         texts = package_licenses(name)

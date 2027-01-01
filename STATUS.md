@@ -43,8 +43,8 @@ Windows PC yet.**
   bring, Python itself and Microsoft's runtime files. The zip is 99 MB.
 
 **Ran on Linux**
-- Test suite: 460 of 460 passed on Python 3.12; 3 are new and drive the window. On Python
-  3.13 those 3 were skipped, because that setup had no Tk.
+- Test suite: 460 of 460 passed on Python 3.12; 3 are new and drive the window. GitHub's
+  Windows and Linux runs on 3.13 passed all 460 too.
 
 **Not tested**
 - The packaged app with real surveys, and its buttons. Only the source version's buttons
