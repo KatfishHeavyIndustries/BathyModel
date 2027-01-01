@@ -14,7 +14,7 @@ import threading
 import traceback
 
 from . import __version__
-from .config import EDGE_FACTOR, MAX_DIM_MM, PRINTERS, InputError, Settings
+from .config import EDGE_FACTOR, MAX_DIM_MM, PRINTERS, Cancelled, InputError, Settings
 from .paths import get_base_dir, get_data_dir
 from .pipeline import run, run_merged
 
@@ -26,6 +26,7 @@ _ICON_B64 = "AAABAAEAEBAAAAAAIAB5AwAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAA
 
 _UNITS    = {'Auto': 'auto', 'Feet': 'ft', 'Metres': 'm',
              'Latitude, Longitude': 'latlon', 'Longitude, Latitude': 'lonlat'}
+_GENERATE = 'Generate STL  ▶'
 _CUSTOM   = 'Custom'   # the printer list's entry for typing any tile size
 _Z_VALUES = {'Auto': 'auto', 'Depths': 'depth', 'Elevations': 'elevation'}
 
@@ -33,6 +34,20 @@ _Z_VALUES = {'Auto': 'auto', 'Depths': 'depth', 'Elevations': 'elevation'}
 def label_from_stem(stem):
     m = re.search(r'Pier[\s_-]*\d+', stem, re.IGNORECASE)
     return re.sub(r'[\s_-]+', ' ', m.group()) if m else ''
+
+
+def output_paths(inputs, folder):
+    """An STL path for each input, numbered where two inputs share a name."""
+    paths, taken = [], set()
+    for path in inputs:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        name, n = stem, 1
+        while name.lower() in taken:
+            n += 1
+            name = f"{stem} ({n})"
+        taken.add(name.lower())
+        paths.append(os.path.normpath(os.path.join(folder, name + '.stl')))
+    return paths
 
 
 def _append_history(entry: dict):
@@ -102,6 +117,7 @@ def launch_gui():
             self._queue       = []
             self._merge_var   = tk.IntVar(value=0)  # 0=batch, 1=merge
             self._last_output = None
+            self._cancelled   = threading.Event()
             self._presets     = _load_presets()
 
             # ── Icon (embedded) ───────────────────────────────────────────────
@@ -350,7 +366,8 @@ def launch_gui():
             btn_frame = ttk.Frame(self)
             btn_frame.grid(row=5, column=0, pady=8)
 
-            self.run_btn = ttk.Button(btn_frame, text="Generate STL  ▶", command=self._run)
+            self.run_btn = ttk.Button(btn_frame, text=_GENERATE, command=self._run,
+                                      width=len(_GENERATE) + 2)
             self.run_btn.grid(row=0, column=0, padx=10)
 
             self.open_btn = ttk.Button(btn_frame, text="Open Output File",
@@ -590,12 +607,30 @@ def launch_gui():
 
         def _finished(self, output=None):
             """Runs in the window's thread when a job ends."""
-            self.run_btn.configure(state="normal")
+            self.run_btn.configure(text=_GENERATE, command=self._run, state="normal")
             self._set_batch_mode(len(self._queue) > 1 and self._merge_var.get() == 0)
             if output:
                 self._last_output = output
             if self._last_output:
                 self.open_btn.configure(state="normal")
+
+        def _cancel(self):
+            """Ask the running job to stop. It does so the next time it logs a step."""
+            self._cancelled.set()
+            self.run_btn.configure(text="Cancelling…", state="disabled")
+
+        def _job_log(self, text):
+            """The log for a worker thread, which also stops it once Cancel is pressed."""
+            self.after(0, self._log, text)
+            if self._cancelled.is_set():
+                raise Cancelled()
+
+        def _record(self, entry):
+            """Add a finished model to the history, which must not make it count as failed."""
+            try:
+                _append_history(entry)
+            except OSError as e:
+                self.after(0, self._log, f"  ⚠  Could not update the history log: {e}")
 
         def _run(self):
             if not self._queue:
@@ -614,7 +649,8 @@ def launch_gui():
             except InputError as e:
                 self._log(f"ERROR: {e}")
                 return
-            self.run_btn.configure(state="disabled")
+            self._cancelled.clear()
+            self.run_btn.configure(text="Cancel", command=self._cancel)
             self.open_btn.configure(state="disabled")
             self.log.configure(state="normal")
             self.log.delete("1.0", "end")
@@ -631,11 +667,8 @@ def launch_gui():
                     jobs = [(self._queue[0], self.label_var.get().strip(), stl_path)]
                 else:
                     stl_dir = get_data_dir('STL Files')
-                    jobs = []
-                    for path in self._queue:
-                        stem = os.path.splitext(os.path.basename(path))[0]
-                        jobs.append((path, label_from_stem(stem),
-                                     os.path.normpath(os.path.join(stl_dir, stem + '.stl'))))
+                    jobs = [(path, label_from_stem(os.path.splitext(os.path.basename(path))[0]), stl)
+                            for path, stl in zip(self._queue, output_paths(self._queue, stl_dir))]
                 threading.Thread(target=self._run_worker,
                                  args=(jobs, settings), daemon=True).start()
 
@@ -643,16 +676,17 @@ def launch_gui():
             def gui_log(text):
                 self.after(0, self._log, text)
 
-            output, failed = None, 0
+            output, failed, done = None, 0, 0
             try:
                 for idx, (xyz, lbl, stl) in enumerate(jobs):
                     if len(jobs) > 1:
                         gui_log(f"\n── File {idx+1}/{len(jobs)}: "
                                 f"{os.path.basename(xyz)} ──")
                     try:
-                        result = run(xyz, lbl, stl, settings, log=gui_log)
+                        result = run(xyz, lbl, stl, settings, log=self._job_log)
                         output = _to_open(result.paths)
-                        _append_history({
+                        done += 1
+                        self._record({
                             'input':     xyz,
                             'output':    ', '.join(result.paths),
                             'params':    {**_history_params(settings), 'label': lbl},
@@ -665,11 +699,16 @@ def launch_gui():
                         failed += 1
                         gui_log(f"ERROR on {os.path.basename(xyz)}: {e}\n"
                                 f"{traceback.format_exc()}")
-                done = len(jobs) - failed
+                    if self._cancelled.is_set() and idx + 1 < len(jobs):
+                        raise Cancelled()
                 if failed:
                     gui_log(f"\n⚠  {failed} of {len(jobs)} failed — see the errors above.")
                 else:
                     gui_log(f"\n✓ Done — {done} file{'s' if done > 1 else ''} processed.")
+            except Cancelled:
+                kept = (f" {done} finished model{'s' if done > 1 else ''} kept." if done else
+                        " No files were changed.")
+                gui_log(f"\nCancelled.{kept}")
             finally:
                 self.after(0, self._finished, output)
 
@@ -697,12 +736,12 @@ def launch_gui():
             output = None
             try:
                 result = run_merged(file_list, label, out_stl, settings,
-                                    log=gui_log, confirm=confirm)
+                                    log=self._job_log, confirm=confirm)
                 if result is None:
                     gui_log("Merge cancelled by user.")
                     return
                 output = _to_open(result.paths)
-                _append_history({
+                self._record({
                     'input':  ', '.join(os.path.basename(f) for f in file_list),
                     'output': ', '.join(result.paths),
                     'params': {**_history_params(settings), 'label': label,
@@ -710,6 +749,8 @@ def launch_gui():
                     'triangles': result.triangles,
                 })
                 gui_log("\n✓ Done — merge complete.")
+            except Cancelled:
+                gui_log("\nCancelled. No files were changed.")
             except InputError as e:
                 gui_log(f"ERROR: {e}")
             except Exception as e:

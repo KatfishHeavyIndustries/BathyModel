@@ -40,6 +40,13 @@ class InputError(ValueError):
     """A problem with the files or settings that the user can fix. Shown as is."""
 
 
+class Cancelled(BaseException):
+    """
+    Raised by a log function to stop a job. Like KeyboardInterrupt, it is not an
+    Exception, so code that recovers from errors does not swallow it.
+    """
+
+
 @dataclass(frozen=True)
 class Settings:
     """Everything the user can adjust about a model, independent of its input files."""
