@@ -15,12 +15,40 @@ yet, but no problem is expected.
 | Different vertical datums are questioned when merging, but not converted; files that name none are assumed to match | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
 | Channels only a few mm wide on the model print too shallow, because the shallowest point in each 1 mm square is kept | Not planned yet |
-| In a merge, the coarsest survey sets the edge filter for all of them. Merged with H13541 (230 m spacing), gaps in a detailed survey can be filled in | 1.4 phase 2, next |
 | A NetCDF or GeoTIFF that labels depths as heights cannot be corrected in a merge, only on its own with Z Values | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## 1.4 phase 2: survey gaps in merges (2027-01-01)
+
+**Fixed**
+- Merging with a much coarser survey filled gaps in a detailed one with false seabed.
+  Each triangle is now judged by the spacing of the files its own corners come from.
+  It is also kept where one of the files would have seabed on its own.
+
+**Changed**
+- The log gives the point spacing of each file instead of only the coarsest.
+- The stored merge baseline was replaced on purpose: 0.4% less volume.
+
+**Ran on Linux**
+- Test suite: 322 of 322 passed on Python 3.12 and 3.13; 5 are new.
+- Channel lines with the harbour: 1.3 added 275,000 sq ft of false seabed. The area
+  is now the two surveys' own areas added together.
+- CA1B22 with H13541: the same surface as 1.3, with no holes. Without the second rule
+  it had 22.
+- Pier 45 with the harbour loses 0.3% of its area and three piers with the harbour
+  0.2%. Pier 27 with Pier 35 is identical. All are watertight, with the same number of
+  pieces as before.
+- Every single-file model is identical to the previous version.
+- `bathyll.xyz`, a real longitude, latitude file of 3.9 million points: watertight,
+  10 seconds, 1.8 GB. It was over a kilometre tall in 1.3.
+
+**Known:** a gap is still filled where a coarser file has soundings in it, or would
+bridge it on its own.
+
+**Not tested:** merges of the other real BAGs, or anything on a Windows PC.
 
 ## 1.4 phase 2: latitude and longitude check (2027-01-01)
 

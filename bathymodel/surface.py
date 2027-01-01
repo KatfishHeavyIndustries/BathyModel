@@ -144,13 +144,44 @@ def survey_spacing(original, thinned):
         return estimate_spacing(xy)
 
 
-def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, log=print):
+def coverage(surveys, spacings, edge_factor=EDGE_FACTOR, nom_ft=None):
+    """
+    A function of x and y, in survey units, that is True where at least one of the
+    surveys would have seabed if it were modelled on its own.
+    """
+    areas = []
+    for s, spacing in zip(surveys, spacings):
+        origin = s.x.min(), s.y.min()
+        xy = np.column_stack([s.x - origin[0], s.y - origin[1]])
+        if len(xy) < 3:
+            continue
+        try:
+            mesh = Delaunay(xy)
+        except QhullError:   # all points on one line
+            continue
+        limit = edge_factor * max(spacing, nom_ft or 0)
+        areas.append((origin, mesh, _edge_lengths(xy, mesh.simplices).max(axis=1) <= limit))
+
+    def covered(x, y):
+        found = np.zeros(len(x), dtype=bool)
+        for (x0, y0), mesh, good in areas:
+            i = mesh.find_simplex(np.column_stack([x - x0, y - y0]))
+            found |= (i >= 0) & good[i]
+        return found
+    return covered
+
+
+def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, covered=None, log=print):
     """
     Delaunay mesh with over-long triangles removed. Returns (N,3) vertex indices.
 
     spacing : point spacing in survey units. Needed for merges and track lines,
               where the triangles cannot tell a coarse survey from a gap.
-              Estimated from the triangles otherwise.
+              Estimated from the triangles otherwise. With one value per point,
+              a triangle is judged by the coarsest of its three corners.
+    covered : for merges, tells where a survey has seabed on its own; x and y in
+              mm. Triangles centred there are kept whatever their size, or the
+              ragged edge of a detailed survey leaves holes in a coarser one.
     """
     xy = np.column_stack([pts.xn, pts.yn])
     log(f"Triangulating {len(xy):,} points ...")
@@ -162,10 +193,14 @@ def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, log=pri
     edges  = _edge_lengths(xy, s)
     nom_mm = _typical_edge(xy, edges) if spacing is None else spacing * pts.scale
     if nom_ft is not None:
-        nom_mm = max(nom_mm, nom_ft * pts.scale)
-    max_edge = edge_factor * nom_mm
+        nom_mm = np.maximum(nom_mm, nom_ft * pts.scale)
+    if np.ndim(nom_mm):
+        nom_mm = nom_mm[s].max(axis=1)
 
-    good = s[edges.max(axis=1) <= max_edge]
+    keep = edges.max(axis=1) <= edge_factor * nom_mm
+    if covered is not None and not keep.all():
+        keep[~keep] = covered(*xy[s[~keep]].mean(axis=1).T)
+    good = s[keep]
     log(f"  {len(s):,} → {len(good):,} triangles after filter")
     if not len(good):
         raise InputError("The edge filter removed every triangle. "

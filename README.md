@@ -451,12 +451,15 @@ Auto-thinning: spacing 0.312mm < 1.0mm — thinning to 1.0mm grid (shoal bias)
 
 When merging surveys with different point spacings (e.g. a 15 ft facility survey
 with a 3 ft MBES survey), each file's own spacing is measured first. The edge
-filter then uses the coarsest, so no survey loses its triangles and piers and
-gaps stay open:
+filter then judges each triangle by the spacing of the files its own corners come
+from, so a coarse survey does not fill the gaps in a detailed one:
 
 ```
-  Coarsest survey spacing: 15.0 ft
+  Point spacing of each file: 15.0, 3.6 ft
 ```
+
+A gap in one file is still filled where another file has soundings or would have
+seabed on its own.
 
 If you see unexpected holes in a merged model, increase Edge Filter.
 
@@ -667,8 +670,8 @@ between the lines so the surface joins up:
   Track-line survey detected — lines about 200 ft apart
 ```
 
-**Coarsest survey spacing** — shown for merged files. The edge filter is based on
-this, so the least detailed survey keeps its triangles.
+**Point spacing of each file** — shown for merged files, in the order they were
+chosen. The edge filter is based on these.
 
 **GeoTIFF log example:**
 
