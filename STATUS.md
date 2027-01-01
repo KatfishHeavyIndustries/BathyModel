@@ -34,7 +34,7 @@ yet, but no problem is expected.
 - The README no longer says the app is not for city-scale surveys.
 - Relief is measured on the finished surface, not on the file as the design had it.
   Thinning drops the deepest points, which would have left Ems 7% short
-  and the Apr19 channels about 13%.
+  and the Apr19 channels 15%.
 
 **Ran on Linux**
 - Test suite: 415 of 415 passed on Python 3.12 and 3.13; 14 are new.
