@@ -21,6 +21,31 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 4: preview (2027-01-01)
+
+**Added**
+- A Preview button: a shaded top view with the model size, total height, relief,
+  exaggeration and tiles. It writes no files.
+- Generate STL reuses the survey already loaded, from a preview or an earlier run, when
+  the files and the settings that shape the seabed are unchanged.
+
+**Changed**
+- `pipeline.py` makes the surface and builds the model in two steps. The warnings about
+  printer size now come just before building.
+
+**Ran on Linux**
+- Test suite: 457 of 457 passed on Python 3.12 and 3.13; 36 are new. They compare the
+  preview with the finished STL point by point, and change every setting in turn.
+- Pier 45, the harbour, Pier 45 with the harbour, CA1B22, Ems and the Apr19 channels: the
+  number of tiles matches the files written. Drawing takes 1 second at most.
+- Every real file and four merges are identical to the previous version.
+- The window on a virtual display: previews, reuse, a merge, Cancel and a bad setting.
+
+**Shown by it:** the Ems channel appears yellow on Auto, because the file labels its depths as
+heights. The log already warned about that; Z Values set to Depths puts it right.
+
+**Not tested:** the window on Windows.
+
 ## 1.4 phase 4: Cancel button (2027-01-01)
 
 **Added**

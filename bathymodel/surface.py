@@ -63,17 +63,14 @@ def set_relief(pts, good, base_mm, relief_mm):
     return replace(pts, zn=(pts.zn - used.min()) * factor + base_mm), factor
 
 
-def log_heights(pts, base_mm, z_exag, max_height_mm=None, log=print):
-    """Report the finished size, and heights that would print badly."""
+def log_heights(pts, base_mm, z_exag, log=print):
+    """Report the finished size, and a seabed too flat to see."""
     top = pts.zn.max()
     log(f"  Z range   : {base_mm:.1f} – {top:.1f} mm  (×{z_exag} exaggeration)")
     log(f"  Size      : {pts.xn.max():.1f} × {pts.yn.max():.1f} × {top:.1f} mm, base included")
     if base_mm < top < base_mm + _LOW_RELIEF_MM:
         log(f"  ⚠  The seabed rises only {top - base_mm:.1f} mm from deepest to shallowest — "
             f"set Relief to make it stand out")
-    if max_height_mm is not None and top > max_height_mm:
-        log(f"  ⚠  The model is {top:.0f} mm tall, but the printer can only reach "
-            f"{max_height_mm:g} mm — lower Relief, Z-Height Exaggeration or Model Size")
 
 
 def estimate_spacing(xy, sample=5000):

@@ -80,6 +80,18 @@ def _slabs(solid, axis, edges):
     return slabs + [solid]
 
 
+def tile_grid(width, depth, tile_width, tile_depth=None, pin_mm=0.0):
+    """
+    Columns and rows for a model, and whether turning the tiles a quarter takes
+    fewer of them. No tile_depth means square.
+    """
+    tile_depth = tile_depth or tile_width
+    straight   = tile_counts(width, depth, tile_width, tile_depth, pin_mm)
+    turned     = tile_counts(width, depth, tile_depth, tile_width, pin_mm)
+    sideways   = turned[0] * turned[1] < straight[0] * straight[1]
+    return (*(turned if sideways else straight), sideways)
+
+
 def split_into_tiles(solid, tile_width, tile_depth=None, pin_mm=0.0, log=print):
     """
     Divide a solid into equal tiles no larger than tile_width by tile_depth, pins
@@ -89,12 +101,7 @@ def split_into_tiles(solid, tile_width, tile_depth=None, pin_mm=0.0, log=print):
     """
     box = solid.bounding_box()
     width, depth = box[3], box[4]
-    tile_depth     = tile_depth or tile_width
-    n_cols, n_rows = tile_counts(width, depth, tile_width, tile_depth, pin_mm)
-    turned         = tile_counts(width, depth, tile_depth, tile_width, pin_mm)
-    sideways       = turned[0] * turned[1] < n_cols * n_rows
-    if sideways:
-        n_cols, n_rows = turned
+    n_cols, n_rows, sideways = tile_grid(width, depth, tile_width, tile_depth, pin_mm)
     if n_cols == n_rows == 1:
         if sideways:
             log("  Turn the model a quarter turn to fit the bed")
