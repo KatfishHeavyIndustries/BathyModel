@@ -5,7 +5,8 @@ San Francisco pier, harbour and channel surveys, real NOAA files and made-up dat
 It has also been run from source on Windows 10, including with a real VR BAG.
 Version 1.3 models have been checked in a slicer by the owner. None has been printed
 yet, but no problem is expected.
-**Nothing has been tested as a packaged Windows app.**
+The packaged Windows app is tried automatically on GitHub. **Nobody has used it on a
+Windows PC yet.**
 
 ## Known broken now
 
@@ -34,6 +35,20 @@ yet, but no problem is expected.
 - Version 1.4. Every file now says GPL 3 or any later version, the owner's choice.
 - `NOTICE.txt` permits sharing BathyModel together with Microsoft's runtime files.
 - The DejaVu licence is complete, with its Arev part. README updated for 1.4.
+
+**Ran on GitHub's Windows machine**
+- The app made the same models as the source, byte for byte, from made-up `.xyz`, BAG,
+  GeoTIFF (in metres and in degrees) and NOAA PDF files. Its window opened.
+- Everything inside the app was accounted for: 11 Python packages and the libraries they
+  bring, Python itself and Microsoft's runtime files. The zip is 99 MB.
+
+**Ran on Linux**
+- Test suite: 460 of 460 passed on Python 3.12; 3 are new and drive the window. On Python
+  3.13 those 3 were skipped, because that setup had no Tk.
+
+**Not tested**
+- The packaged app with real surveys, and its buttons. Only the source version's buttons
+  are tested. Windows' warning about unsigned apps was not seen.
 
 ---
 
