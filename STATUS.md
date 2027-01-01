@@ -3,10 +3,9 @@
 Updated with every commit, newest entry first. Testing is mostly on Linux with real
 San Francisco pier, harbour and channel surveys, real NOAA files and made-up data.
 It has also been run from source on Windows 10, including with a real VR BAG.
-Version 1.3 models have been checked in a slicer by the owner. None has been printed
-yet, but no problem is expected.
-The packaged Windows app is tried automatically on GitHub. **Nobody has used it on a
-Windows PC yet.**
+Version 1.3 models have been checked in a slicer by the owner.
+**Version 1.4 was published on 2027-01-01.** Before that, the owner tried the packaged app
+on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
 
 ## Known broken now
 
@@ -19,6 +18,17 @@ Windows PC yet.**
 | A NetCDF or GeoTIFF that labels depths as heights cannot be corrected in a merge, only on its own with Z Values | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
+
+---
+
+## 1.4 published (2027-01-01)
+
+- [BathyModel V1.4](https://github.com/KatfishHeavyIndustries/BathyModel/releases/tag/V1.4)
+  is built from commit `59979a9`, which its tag points to.
+- The owner tested the packaged app on a Windows PC and reported that all tests passed.
+- The owner printed Pier 45 at 300 mm in two tiles. They line up.
+- The published zip was downloaded and checked: it is intact, holds the licences, and
+  holds as many files and modules as the build that passed the contents check.
 
 ---
 
@@ -46,9 +56,9 @@ Windows PC yet.**
 - Test suite: 460 of 460 passed on Python 3.12; 3 are new and drive the window. GitHub's
   Windows and Linux runs on 3.13 passed all 460 too.
 
-**Not tested**
+**Not tested automatically**
 - The packaged app with real surveys, and its buttons. Only the source version's buttons
-  are tested. Windows' warning about unsigned apps was not seen.
+  are tested.
 
 ---
 
