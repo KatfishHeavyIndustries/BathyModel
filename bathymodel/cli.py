@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 
-from .config import UNITS, InputError, Settings
+from .config import MAX_DIM_MM, UNITS, InputError, Settings
 from .paths import get_data_dir
 from .pipeline import run
 
@@ -23,6 +23,8 @@ def cli_main(argv=None):
                    help='coordinates of a text file: feet, metres, or degrees in this column order')
     p.add_argument('--z-values', choices=['auto', 'depth', 'elevation'], default='auto',
                    help='whether z is positive down or positive up')
+    p.add_argument('--size', type=float, default=MAX_DIM_MM, metavar='MM',
+                   help='longest side of the model in mm (default: %(default)g)')
     args = p.parse_args(argv)
 
     # Log symbols such as ✓ must not stop a run when Windows output is redirected
@@ -39,6 +41,7 @@ def cli_main(argv=None):
 
     try:
         run(args.input, args.label, out_file,
-            Settings(nom_ft=args.spacing, units=args.units, z_values=args.z_values))
+            Settings(nom_ft=args.spacing, units=args.units, z_values=args.z_values,
+                     model_mm=args.size))
     except InputError as e:
         sys.exit(f"ERROR: {e}")

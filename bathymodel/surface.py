@@ -21,13 +21,13 @@ class ModelPoints:
     scale: float   # model mm per survey unit
 
 
-def scale_to_model(survey, base_mm, z_exag, log=print):
-    """Fit the survey to MAX_DIM_MM and convert elevation to print height."""
+def scale_to_model(survey, base_mm, z_exag, model_mm=MAX_DIM_MM, log=print):
+    """Fit the survey to model_mm across and convert elevation to print height."""
     x, y, z = survey.x, survey.y, survey.z
     xy_span = max(x.max() - x.min(), y.max() - y.min())
     if not xy_span > 0:
         raise InputError("Every point in this survey is at the same position.")
-    scale   = MAX_DIM_MM / xy_span
+    scale   = model_mm / xy_span
     relief  = z.max() - z.min()
     if relief > xy_span:
         raise InputError(
@@ -45,6 +45,7 @@ def scale_to_model(survey, base_mm, z_exag, log=print):
     _ratio       = _real_per_mm * (1000.0 if survey.coord_unit == "m" else 304.8)
     log(f"  Scale     : 1 mm = {_real_per_mm:.1f} {survey.coord_unit}  (1 : {int(_ratio):,})")
     log(f"  Z range   : {base_mm:.1f} – {zn.max():.1f} mm  (×{z_exag} exaggeration)")
+    log(f"  Size      : {xn.max():.1f} × {yn.max():.1f} × {zn.max():.1f} mm, base included")
     return ModelPoints(xn, yn, zn, scale)
 
 

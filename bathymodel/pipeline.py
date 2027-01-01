@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import List
 
-from .config import Settings
+from .config import MAX_DIM_MM, Settings
 from .export import mesh_check, write_stl
 from .markings import layout_markings
 from .interpret import interpret
@@ -54,7 +54,10 @@ def _convert(survey, label, out_file, settings, log, is_merge=False):
         f"Elevation {survey.z.min():.2f} to {survey.z.max():.2f} {survey.coord_unit}")
 
     # ── Surface ───────────────────────────────────────────────────────────────
-    pts = scale_to_model(survey, settings.base_mm, settings.z_exag, log=log)
+    pts = scale_to_model(survey, settings.base_mm, settings.z_exag, settings.model_mm, log=log)
+    if settings.tile_mm is None and settings.model_mm > MAX_DIM_MM:
+        log(f"  ⚠  The model is {settings.model_mm:g} mm across and tiling is off — check that it "
+            f"fits your printer, or turn on Split into tiles")
     if is_merge:
         log("  Pre-thinned merge — skipping auto-thinning")
     else:
