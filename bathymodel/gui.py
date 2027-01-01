@@ -136,7 +136,7 @@ def launch_gui():
             fr.grid(row=0, column=0, sticky="ew", **pad)
             cfg(fr)
 
-            ttk.Label(fr, text=".XYZ File(s) Location:", width=LABEL_W, anchor="w").grid(
+            ttk.Label(fr, text="Survey File(s):", width=LABEL_W, anchor="w").grid(
                 row=0, column=0, sticky="w", **pad)
             self.xyz_var = tk.StringVar()
             ttk.Entry(fr, textvariable=self.xyz_var).grid(
@@ -221,22 +221,31 @@ def launch_gui():
                 row=2, column=3, sticky="e", **pad)
             self.param_vars["base_mm"] = var
 
+            ttk.Label(fr3, text="Relief (mm):", width=LABEL_W, anchor="w").grid(
+                row=3, column=0, sticky="w", **pad)
+            var = tk.StringVar(value="")
+            ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
+                row=3, column=1, sticky="w", **pad)
+            ttk.Label(fr3, text="(deepest to shallowest; blank = use exaggeration)",
+                      anchor="w").grid(row=3, column=2, columnspan=2, sticky="w", **pad)
+            self.param_vars["relief_mm"] = var
+
             # Max Resolution field (Feature 6)
             ttk.Label(fr3, text="Max Resolution (m):", width=LABEL_W, anchor="w").grid(
-                row=3, column=0, sticky="w", **pad)
+                row=4, column=0, sticky="w", **pad)
             self._maxres_var = tk.StringVar(value="")
             ttk.Entry(fr3, textvariable=self._maxres_var, width=ENTRY_W,
-                      justify="center").grid(row=3, column=1, sticky="w", **pad)
+                      justify="center").grid(row=4, column=1, sticky="w", **pad)
             ttk.Label(fr3, text="(blank = full res; recommend 4–8 for large BAGs)",
-                      anchor="w").grid(row=3, column=2, columnspan=2, sticky="w", **pad)
+                      anchor="w").grid(row=4, column=2, columnspan=2, sticky="w", **pad)
 
             ttk.Label(fr3, text="Edge Filter:", width=LABEL_W, anchor="w").grid(
-                row=4, column=0, sticky="w", **pad)
+                row=5, column=0, sticky="w", **pad)
             var = tk.StringVar(value=str(EDGE_FACTOR))
             ttk.Entry(fr3, textvariable=var, width=ENTRY_W, justify="center").grid(
-                row=4, column=1, sticky="w", **pad)
+                row=5, column=1, sticky="w", **pad)
             ttk.Label(fr3, text="(2.0–3.0; lower = tighter outline, but may leave holes)",
-                      anchor="w").grid(row=4, column=2, columnspan=2, sticky="w", **pad)
+                      anchor="w").grid(row=5, column=2, columnspan=2, sticky="w", **pad)
             self.param_vars["edge_factor"] = var
 
             # ── Label ─────────────────────────────────────────────────────────
@@ -386,7 +395,7 @@ def launch_gui():
             xyz_dir = get_data_dir('XYZ Files')
             os.makedirs(xyz_dir, exist_ok=True)
             paths = filedialog.askopenfilenames(
-                title="Select XYZ survey file(s)",
+                title="Select survey file(s)",
                 initialdir=xyz_dir,
                 filetypes=[
                     ("Survey files",      "*.xyz *.txt *.pdf *.bag *.tif *.tiff *.nc *.nc4"),
@@ -481,9 +490,10 @@ def launch_gui():
             name = self._preset_var.get()
             if name not in self._presets:
                 return
-            # Presets saved before Model Size existed were made at the default size
-            p = {"model_mm": f"{MAX_DIM_MM:g}", **self._presets[name]}
-            for key in ("model_mm", "z_exag", "base_mm", "recess_mm", "font_pt", "edge_factor"):
+            # Presets saved before these two existed were made without them
+            p = {"model_mm": f"{MAX_DIM_MM:g}", "relief_mm": "", **self._presets[name]}
+            for key in ("model_mm", "z_exag", "relief_mm", "base_mm", "recess_mm", "font_pt",
+                        "edge_factor"):
                 if key in p and key in self.param_vars:
                     self.param_vars[key].set(str(p[key]))
             if "spacing" in p:
@@ -499,6 +509,7 @@ def launch_gui():
             self._presets[name] = {
                 "model_mm": self.param_vars["model_mm"].get(),
                 "z_exag":   self.param_vars["z_exag"].get(),
+                "relief_mm": self.param_vars["relief_mm"].get(),
                 "base_mm":  self.param_vars["base_mm"].get(),
                 "recess_mm":self.param_vars["recess_mm"].get(),
                 "font_pt":  self.param_vars["font_pt"].get(),
@@ -561,6 +572,7 @@ def launch_gui():
                 base_mm          = number(p["base_mm"], "Base Padding Thickness"),
                 model_mm         = number(p["model_mm"], "Model Size"),
                 z_exag           = number(p["z_exag"], "Z-Height Exaggeration"),
+                relief_mm        = number(p["relief_mm"], "Relief", blank=[None]),
                 recess_mm        = number(p["recess_mm"], "Text Recess Depth"),
                 font_pt          = number(p["font_pt"], "Font Size", int),
                 edge_factor      = number(p["edge_factor"], "Edge Filter"),
@@ -587,7 +599,7 @@ def launch_gui():
 
         def _run(self):
             if not self._queue:
-                self._log("ERROR: No XYZ file selected.")
+                self._log("ERROR: No survey file selected.")
                 return
             stl_path = self.stl_var.get().strip()
             if len(self._queue) == 1 and not stl_path:

@@ -46,6 +46,7 @@ class Settings:
     nom_ft:               Optional[float] = None   # nominal grid spacing, survey units
     base_mm:              float = BASE_MM
     z_exag:               float = Z_EXAG
+    relief_mm:            Optional[float] = None   # deepest to shallowest; None = use z_exag
     recess_mm:            float = RECESS_MM
     font_pt:              int   = FONT_PT
     scale_bar:            bool  = True
@@ -69,6 +70,9 @@ class Settings:
         if not self.z_exag > 0:
             raise InputError("Z-Height Exaggeration must be greater than 0. If the model is "
                              "upside down, change Z Values instead.")
+        if self.relief_mm is not None and not self.relief_mm > 0:
+            raise InputError("Relief must be greater than 0 mm, or blank to use "
+                             "Z-Height Exaggeration.")
         if self.base_mm <= 0:
             raise InputError("Base thickness must be greater than 0 mm.")
         if not 0 <= self.recess_mm < self.base_mm:
