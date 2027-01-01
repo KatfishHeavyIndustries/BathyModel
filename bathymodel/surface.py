@@ -25,7 +25,16 @@ def scale_to_model(survey, base_mm, z_exag, log=print):
     """Fit the survey to MAX_DIM_MM and convert elevation to print height."""
     x, y, z = survey.x, survey.y, survey.z
     xy_span = max(x.max() - x.min(), y.max() - y.min())
+    if not xy_span > 0:
+        raise InputError("Every point in this survey is at the same position.")
     scale   = MAX_DIM_MM / xy_span
+    relief  = z.max() - z.min()
+    if relief > xy_span:
+        raise InputError(
+            f"The heights span {relief:,.4g} {survey.coord_unit} but the survey is only "
+            f"{xy_span:,.4g} {survey.coord_unit} across, so the model would be impossibly tall.\n"
+            "The coordinates are probably latitude and longitude, or in the wrong columns. "
+            "For a text file, set Units to Latitude, Longitude or Longitude, Latitude.")
     xn = (x - x.min()) * scale
     yn = (y - y.min()) * scale
 
@@ -145,7 +154,11 @@ def triangulate(pts, nom_ft=None, spacing=None, edge_factor=EDGE_FACTOR, log=pri
     """
     xy = np.column_stack([pts.xn, pts.yn])
     log(f"Triangulating {len(xy):,} points ...")
-    s      = Delaunay(xy).simplices
+    try:
+        s = Delaunay(xy).simplices
+    except QhullError:
+        raise InputError("The survey points are all on one straight line, "
+                         "so there is no area to model.")
     edges  = _edge_lengths(xy, s)
     nom_mm = _typical_edge(xy, edges) if spacing is None else spacing * pts.scale
     if nom_ft is not None:

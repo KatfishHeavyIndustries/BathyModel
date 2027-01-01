@@ -24,7 +24,8 @@ _ICON_B64 = "AAABAAEAEBAAAAAAIAB5AwAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAA
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-_UNITS    = {'Auto': 'auto', 'Feet': 'ft', 'Metres': 'm'}
+_UNITS    = {'Auto': 'auto', 'Feet': 'ft', 'Metres': 'm',
+             'Latitude, Longitude': 'latlon', 'Longitude, Latitude': 'lonlat'}
 _Z_VALUES = {'Auto': 'auto', 'Depths': 'depth', 'Elevations': 'elevation'}
 
 
@@ -144,7 +145,7 @@ def launch_gui():
 
             ttk.Label(fr, text="Nominal Grid Spacing:", width=LABEL_W, anchor="w").grid(
                 row=1, column=0, sticky="w", **pad)
-            self.spacing_var = tk.StringVar(value="15")
+            self.spacing_var = tk.StringVar(value="")
             ttk.Entry(fr, textvariable=self.spacing_var, width=ENTRY_W, justify="center").grid(
                 row=1, column=1, sticky="w", **pad)
             ttk.Label(fr, text="(survey coordinate units — blank = auto-estimate)").grid(
@@ -154,12 +155,12 @@ def launch_gui():
             self._z_var     = tk.StringVar(value="Auto")
             for row, text, var, choices, hint in (
                     (2, "Units:", self._units_var, _UNITS,
-                     "(for .xyz files; other formats state their own)"),
+                     "(for text files; other formats state their own)"),
                     (3, "Z Values:", self._z_var, _Z_VALUES,
                      "(Depths = positive down, Elevations = positive up)")):
                 ttk.Label(fr, text=text, width=LABEL_W, anchor="w").grid(
                     row=row, column=0, sticky="w", **pad)
-                ttk.Combobox(fr, textvariable=var, values=list(choices), width=12,
+                ttk.Combobox(fr, textvariable=var, values=list(choices), width=19,
                              state="readonly").grid(row=row, column=1, sticky="w", **pad)
                 ttk.Label(fr, text=hint).grid(
                     row=row, column=2, columnspan=2, sticky="w", **pad)

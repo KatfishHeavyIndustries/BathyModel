@@ -15,12 +15,45 @@ yet, but no problem is expected.
 | Different vertical datums are questioned when merging, but not converted; files that name none are assumed to match | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
 | Channels only a few mm wide on the model print too shallow, because the shallowest point in each 1 mm square is kept | Not planned yet |
-| In a merge, the coarsest survey sets the edge filter for all of them. Merged with H13541 (230 m spacing), gaps in a detailed survey can be filled in | Not planned yet |
+| In a merge, the coarsest survey sets the edge filter for all of them. Merged with H13541 (230 m spacing), gaps in a detailed survey can be filled in | 1.4 phase 2, next |
 | A NetCDF or GeoTIFF that labels depths as heights cannot be corrected in a merge, only on its own with Z Values | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
 
 ---
+
+## 1.4 phase 2: latitude and longitude check (2027-01-01)
+
+**Added**
+- Text files in degrees are recognised with commas, spaces or tabs, in either column
+  order, with or without a header. Positive US longitudes are taken as west, with a
+  warning. Where either column could be the latitude, the log warns and takes the
+  longitude first.
+- Units has two new choices, Latitude, Longitude and Longitude, Latitude, in the
+  window and as `--units latlon` and `lonlat`.
+- The log names the coordinates of every file.
+- A model taller than it is wide before exaggeration is refused.
+
+**Changed**
+- Nominal Grid Spacing starts blank. The old 15 filled a 25 m gap in a 5 m grid.
+
+**Fixed**
+- Latitude, longitude files holding negative heights came out upside down, and were
+  labelled MLLW.
+- Files saved with a byte order mark lost their first sounding. UTF-16 files load.
+- A missing file, points on one line or at one spot, and short or damaged NOAA text
+  files give a plain message, or skip the bad row, instead of a code traceback.
+
+**Ran on Linux**
+- Test suite: 317 of 317 passed on Python 3.12 and 3.13; 41 are new. Made-up
+  GeoTIFF and BAG files in degrees match GDAL.
+- The pier, harbour, channel line, H13541 and Ems files, and four merges: every model
+  is identical to the previous version at the same spacing. With spacing blank instead
+  of 15, only the 3 ft harbour file changes, by 0.5% of its area.
+- The window on a virtual display: a degrees file on Auto and with each setting.
+
+**Not tested:** a real text file in degrees other than NOAA's, the real BAGs and large
+GeoTIFFs, or the window on Windows.
 
 ## 1.4 phase 1: automatic tests on Windows and Linux (2027-01-01)
 

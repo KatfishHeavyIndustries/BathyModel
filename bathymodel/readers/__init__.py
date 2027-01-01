@@ -2,6 +2,8 @@
 # Licensed under the GNU GPL version 3; see LICENSE.
 """Survey file readers. load_survey() picks one from the file type."""
 
+import os
+
 from ..config import InputError
 from .bag import read_bag
 from .geotiff import read_geotiff
@@ -11,11 +13,15 @@ from .noaa import detect_noaa_format, read_pdf, read_txt
 from .xyz import read_xyz
 
 
-def load_survey(filepath, log=lambda _: None, min_resolution_m=None, z_values='auto', merging=False):
+def load_survey(filepath, log=lambda _: None, min_resolution_m=None, z_values='auto', merging=False,
+                units='auto'):
     """
     Load any supported survey file and return a Survey, as the file states it.
-    z_values and merging matter only when a grid is reduced; see interpret().
+    z_values matters only when a grid is reduced, and units only for text files; see
+    interpret(). When merging, both only fill in for files that do not say.
     """
+    if not os.path.isfile(filepath):
+        raise InputError(f"File not found: {filepath}")
     options = GridOptions(min_resolution_m, z_values, merging)
     name = filepath.lower()
     if name.endswith(('.tif', '.tiff')):
@@ -31,4 +37,4 @@ def load_survey(filepath, log=lambda _: None, min_resolution_m=None, z_values='a
         return read_pdf(filepath, log=log)
     if detect_noaa_format(filepath):
         return read_txt(filepath, log=log)
-    return read_xyz(filepath, log=log)
+    return read_xyz(filepath, log=log, units=units, merging=merging)

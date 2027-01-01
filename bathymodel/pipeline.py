@@ -29,7 +29,8 @@ def run(input_file, label, out_file, settings=Settings(), log=print):
     settings.validate()
     log(f"Loading {input_file} ...")
     survey = load_survey(input_file, log=log,
-                         min_resolution_m=settings.min_resolution_m, z_values=settings.z_values)
+                         min_resolution_m=settings.min_resolution_m, z_values=settings.z_values,
+                         units=settings.units)
     survey = project_lonlat(interpret(survey, settings.units, settings.z_values, log=log))
     return _convert(survey, label, out_file, settings, log)
 

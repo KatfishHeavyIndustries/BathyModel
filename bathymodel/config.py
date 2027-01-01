@@ -17,6 +17,10 @@ FONT_PT     = 14     # label font size (pt) — DejaVu Sans Bold
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+# latlon and lonlat are degrees, in the order of the file's columns
+UNITS = ('auto', 'ft', 'm', 'latlon', 'lonlat')
+
+
 class InputError(ValueError):
     """A problem with the files or settings that the user can fix. Shown as is."""
 
@@ -35,7 +39,7 @@ class Settings:
     tile_pins:            bool  = True
     tile_pin_diameter_mm: float = 3.0
     edge_factor:          float = EDGE_FACTOR
-    units:                str   = 'auto'    # .xyz coordinates: auto, ft or m
+    units:                str   = 'auto'    # text file coordinates; one of UNITS
     z_values:             str   = 'auto'    # auto, depth or elevation
     cell_mm:              float = CELL_MM
 
@@ -49,8 +53,8 @@ class Settings:
                 f"base thickness ({self.base_mm} mm), or it would cut through the model.")
         if self.edge_factor <= 0:
             raise InputError("Edge filter must be greater than 0.")
-        if self.units not in ('auto', 'ft', 'm'):
-            raise InputError("Units must be auto, ft or m.")
+        if self.units not in UNITS:
+            raise InputError(f"Units must be one of: {', '.join(UNITS)}.")
         if self.z_values not in ('auto', 'depth', 'elevation'):
             raise InputError("Z values must be auto, depth or elevation.")
         if not self.font_pt >= 1:
