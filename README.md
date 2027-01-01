@@ -608,20 +608,22 @@ appears in the GUI when one file is selected, and whenever Merge mode is active.
 
 ### How it works
 
-The model is cut into a grid of equal tiles, each within the specified size.
-Each joint gets up to two half-ball pins on one tile and matching sockets in the
-next. Sockets are 0.2 mm larger all round so printed parts fit.
+The model is cut into a grid of equal tiles, each within the tile width and depth. If
+turning the tiles sideways takes fewer of them, the log says to turn each one a
+quarter turn on the bed.
 
-A joint that is too thin or too short for a pin is left plain, and the log says
+Tiles have plain, flat edges, so they sit side by side. Nothing holds them together:
+use glue or a backing board for a display piece. To add connectors, tick Alignment
+pins, or export the model in one piece and cut it in your slicer.
+
+With Alignment pins on, each joint gets up to two half-ball pins on one tile and
+matching sockets in the next. Sockets are 0.2 mm larger all round so printed parts
+fit. A joint that is too thin or too short for a pin is left plain, and the log says
 how many were. A smaller pin diameter or thicker base helps.
 
-```
-┌──────────┬──────────┐
-│  Tile 1  │  Tile 2  │
-│       ●──┼──○       │  ← pins on one tile, sockets in the next
-│       ●──┼──○       │
-└──────────┴──────────┘
-```
+The log warns about any tile under 10 mm across, which can happen where a cut just
+clips the edge of a survey. Changing Model Size or the tile size a little moves the
+cuts. It also warns when the model is taller than the chosen printer can print.
 
 Each tile is written as a separate STL:
 
@@ -635,9 +637,27 @@ survey_merged_tile_1_2.stl
 | Option | Default | Description |
 |---|---|---|
 | Split into tiles | off | Enable tiling. If the model fits within one tile, a single file is written. |
-| Tile size (mm) | 190 | Maximum XY dimension per tile, pins included. At least 20. Set to your printer's usable bed size. |
-| Alignment pins | on | Add hemisphere pins and sockets at shared edges. |
+| Printer | Prusa CORE One | Fills in the tile size. Choose Custom to type your own. |
+| Tile width, Tile depth (mm) | 240 × 210 | Largest tile, pins included. At least 20 each. |
+| Alignment pins | off | Add half-ball pins and sockets where tiles meet. |
 | Pin diameter (mm) | 3.0 | Up to 10. The joint must be at least 1.6 mm thicker than the pin. |
+
+### Printers
+
+Each tile size leaves 5 mm clear at the edges of the bed.
+
+| Printer | Build volume (mm) | Tile size (mm) |
+|---|---|---|
+| Prusa CORE One | 250 × 220 × 270 | 240 × 210 |
+| Prusa CORE One L | 300 × 300 × 330 | 290 × 290 |
+| Prusa MK4S | 250 × 210 × 220 | 240 × 200 |
+| Bambu Lab P1S or X1C | 256 × 256 × 256 | 233 × 246 |
+| Bambu Lab A1 | 256 × 256 × 256 | 246 × 246 |
+| Bambu Lab A1 mini | 180 × 180 × 180 | 170 × 170 |
+| Creality Ender-3 V3 | 220 × 220 × 250 | 210 × 210 |
+
+The P1S and X1C cannot print the front left 18 × 28 mm of their beds, so their tiles
+are narrower. Place a full-size tile against the right of the bed.
 
 ---
 

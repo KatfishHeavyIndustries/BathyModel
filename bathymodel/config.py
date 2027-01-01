@@ -18,6 +18,20 @@ FONT_PT     = 14     # label font size (pt) — DejaVu Sans Bold
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+# Largest tile, width by depth, and height each printer can make (mm). Tiles leave 5 mm
+# clear at the edges of the bed. The P1 and X1 cannot print the front left 18 × 28 mm
+# of their 256 mm beds, so their tiles stop short of it.
+PRINTERS = {
+    'Prusa CORE One':        (240.0, 210.0, 270.0),
+    'Prusa CORE One L':      (290.0, 290.0, 330.0),
+    'Prusa MK4S':            (240.0, 200.0, 220.0),
+    'Bambu Lab P1S or X1C':  (233.0, 246.0, 256.0),
+    'Bambu Lab A1':          (246.0, 246.0, 256.0),
+    'Bambu Lab A1 mini':     (170.0, 170.0, 180.0),
+    'Creality Ender-3 V3':   (210.0, 210.0, 250.0),
+}
+
+
 # latlon and lonlat are degrees, in the order of the file's columns
 UNITS = ('auto', 'ft', 'm', 'latlon', 'lonlat')
 
@@ -36,8 +50,10 @@ class Settings:
     font_pt:              int   = FONT_PT
     scale_bar:            bool  = True
     min_resolution_m:     Optional[float] = None   # GUI "Max Resolution"
-    tile_mm:              Optional[float] = None   # None = no tiling
-    tile_pins:            bool  = True
+    tile_mm:              Optional[float] = None   # tile width; None = no tiling
+    tile_depth_mm:        Optional[float] = None   # None = same as the width
+    max_height_mm:        Optional[float] = None   # tallest the printer can make
+    tile_pins:            bool  = False
     tile_pin_diameter_mm: float = 3.0
     edge_factor:          float = EDGE_FACTOR
     units:                str   = 'auto'    # text file coordinates; one of UNITS
@@ -68,7 +84,8 @@ class Settings:
         if not self.font_pt >= 1:
             raise InputError("Font size must be at least 1 pt.")
         if self.tile_mm is not None:
-            if not self.tile_mm >= 20:
-                raise InputError("Tile size must be at least 20 mm.")
+            if not (self.tile_mm >= 20 and
+                    (self.tile_depth_mm is None or self.tile_depth_mm >= 20)):
+                raise InputError("Tile width and depth must be at least 20 mm.")
             if self.tile_pins and not 0 < self.tile_pin_diameter_mm <= 10:
                 raise InputError("Pin diameter must be between 0 and 10 mm.")

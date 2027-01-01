@@ -21,6 +21,28 @@ yet, but no problem is expected.
 
 ---
 
+## 1.4 phase 2: tile sizes and printer list (2027-01-01)
+
+**Added**
+- A Printer list in the Tiling section that fills in the tile size, starting on Prusa
+  CORE One. Custom allows any size. The sizes come from the makers' pages.
+- Tiles have a separate width and depth, and are turned sideways when that takes fewer.
+- Warnings for a tile under 10 mm across, and for a model taller than the printer.
+
+**Changed**
+- Alignment pins start off, so tiles have flat edges.
+- The tile size starts at 240 × 210 mm instead of 190.
+- The P1S and X1C get 233 × 246 mm tiles, not the 246 × 246 in the design, because
+  they cannot print the front left corner of the bed.
+
+**Ran on Linux**
+- Test suite: 401 of 401 passed on Python 3.12 and 3.13; 67 are new.
+- The harbour and Pier 45 at 600 and 1,000 mm for all seven printers, Pier 45 with the
+  harbour, and CA1B22 at 600 mm: every tile is watertight and fits its bed.
+- The window on a virtual display: the printer list, Custom, pins, and a 4 tile model.
+
+**Not tested:** a printed tile, or the window on Windows.
+
 ## 1.4 phase 2: adjustable model size (2027-01-01)
 
 **Added**

@@ -29,7 +29,7 @@ CASES = {
     'noaa_txt': ([surveys.noaa_txt], ['a.txt'], '', Settings()),
     'noaa_pdf': ([surveys.noaa_pdf], ['a.pdf'], '', Settings()),
     'bag':      ([surveys.bag], ['a.bag'], '', Settings()),
-    'tiles':    ([surveys.feet_xyz], ['a.xyz'], '', Settings(tile_mm=110.)),
+    'tiles':    ([surveys.feet_xyz], ['a.xyz'], '', Settings(tile_mm=110., tile_pins=True)),
     'merge':    ([surveys.feet_xyz, surveys.neighbour_xyz], ['a.xyz', 'b.xyz'], '', Settings()),
 }
 
