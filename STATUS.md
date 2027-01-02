@@ -21,6 +21,33 @@ on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
 
 ---
 
+## Version 1.4.1: GeoTIFF errors in the Windows app (2027-01-02)
+
+**Fixed**
+- The packaged app left out `attr.validators` and `attr.converters`, which attrs 26.2.0
+  loads only when asked, so PyInstaller did not see them. rasterio needs them to start.
+  Every GeoTIFF went to the simpler reader, which cannot open some files. It also ignores
+  scale factors, and guesses depths where a file labels all-positive values as heights.
+- `try_app.py` passed because its GeoTIFFs gave the same model either way. It now also
+  compares the messages, tries a three-band GeoTIFF and a NetCDF file, and stops if the
+  source loads any library module that the app does not hold, merging included.
+
+**Ran on Linux, packaged with the same library versions**
+- The app from before the fix gives the reported errors for the La Jolla Canyon
+  GeoTIFF and for a made-up grid of 29,697 x 24,577 cells. The new checks stop it.
+- With the fix both load and are watertight. La Jolla and 11 made-up GeoTIFFs give the
+  same model as the source. The large one took 45 seconds and 1.8 GB; its preview,
+  from source, 43 seconds and 1.7 GB.
+- Test suite: 457 passed, 3 skipped (no window library in that setup).
+
+**Ran on GitHub's Windows machine:** the packaged app made the same models as the source,
+with the same messages, from all seven made-up files. It held every module needed.
+
+**Not tested:** a merge in the packaged app itself, only that it holds what one loads.
+The real Central SF Bay mosaic with this build; it ran from source on Windows before.
+
+---
+
 ## 1.4 published (2027-01-01)
 
 - [BathyModel V1.4](https://github.com/KatfishHeavyIndustries/BathyModel/releases/tag/V1.4)

@@ -1,4 +1,4 @@
-# BathyModel v1.4
+# BathyModel v1.4.1
 
 **© Katfish Heavy Industries**
 
@@ -12,6 +12,7 @@ size to suit, and split large models into tiles.
 ## Contents
 
 - [Overview](#overview)
+- [What's New in v1.4.1](#whats-new-in-v141)
 - [What's New in v1.4](#whats-new-in-v14)
 - [What's New in v1.3](#whats-new-in-v13)
 - [What's New in v1.2](#whats-new-in-v12)
@@ -51,6 +52,14 @@ slicing and printing.
 
 Deeper areas print lower; shallower areas print higher. The 3× default
 vertical exaggeration makes relief visible at print scale.
+
+---
+
+## What's New in v1.4.1
+
+- **GeoTIFF fix** — the 1.4 Windows app could not open GeoTIFFs with several bands or
+  over about 179 million cells, among others, or merge files in different coordinate
+  systems. Now it can.
 
 ---
 
@@ -110,7 +119,7 @@ Version 1.3 was not released on its own; its changes are part of 1.4.
 
 ### Distributed executable (recommended)
 
-1. Download `BathyModel-1.4-windows.zip` from the
+1. Download `BathyModel-1.4.1-windows.zip` from the
    [Releases page](https://github.com/KatfishHeavyIndustries/BathyModel/releases)
 2. Right-click it, choose **Extract All…**, and pick a folder you can write to, e.g.
    `F:\BathyModel\`. Do not run the app from inside the zip.
@@ -841,8 +850,9 @@ Run `pip install h5py` then rebuild the exe with PyInstaller.
 **GeoTIFF: "rasterio is not available"**
 
 The simpler built-in reader was used. That is fine for most files. Install
-rasterio for rotated grids and for merging different coordinate systems. In a
-packaged build, see [Building from Source](#building-from-source).
+rasterio for rotated grids, for images with several bands, and for merging
+different coordinate systems. The 1.4 Windows app always says this, because
+part of what rasterio needs was left out of it by mistake. Version 1.4.1 fixes that.
 
 **GeoTIFF: "missing geotransform tags"**
 
@@ -940,14 +950,14 @@ python -m venv build-env
 build-env\Scripts\pip install -r requirements-build.txt
 build-env\Scripts\pyinstaller BathyModel.spec
 build-env\Scripts\python release\package.py
-build-env\Scripts\python release\try_app.py dist\BathyModel-1.4-windows.zip
+build-env\Scripts\python release\try_app.py dist\BathyModel-1.4.1-windows.zip
 ```
 
 `package.py` lists what is inside `dist\BathyModel.exe`, stops if anything is not
 accounted for, and makes the zip with the licences. When you change a version in
 `requirements.txt`, check the library versions named in `package.py` too.
-`try_app.py` makes models with the app and compares them with the same models made
-from source.
+`try_app.py` makes models with the app, compares them and its messages with the same
+models made from source, and checks that no library module the source loads is missing.
 
 ---
 
