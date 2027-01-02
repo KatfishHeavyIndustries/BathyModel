@@ -11,7 +11,6 @@ on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
 
 | Problem | Planned |
 |---|---|
-| The published 1.4 Windows app cannot start rasterio. GeoTIFFs with several bands, 64-bit values, LERC compression or over about 179 million cells fail, and so do merges that need converting to another coordinate system | Fixed in the source; needs a new release |
 | Merging `.xyz` files with lat/lon files is refused unless another file names a projected system | Not planned yet |
 | Different vertical datums are questioned when merging, but not converted; files that name none are assumed to match | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
@@ -22,7 +21,7 @@ on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
 
 ---
 
-## GeoTIFF errors in the Windows app (2027-01-02)
+## Version 1.4.1: GeoTIFF errors in the Windows app (2027-01-02)
 
 **Fixed**
 - The packaged app left out `attr.validators` and `attr.converters`, which attrs 26.2.0
@@ -40,6 +39,9 @@ on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
   same model as the source. The large one took 45 seconds and 1.8 GB; its preview,
   from source, 43 seconds and 1.7 GB.
 - Test suite: 457 passed, 3 skipped (no window library in that setup).
+
+**Ran on GitHub's Windows machine:** the packaged app made the same models as the source,
+with the same messages, from all seven made-up files. It held every module needed.
 
 **Not tested:** a merge in the packaged app itself, only that it holds what one loads.
 The real Central SF Bay mosaic with this build; it ran from source on Windows before.

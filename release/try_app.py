@@ -7,7 +7,7 @@ its name, make models from made-up surveys, and compare them and what the app sa
 the same models made from source. Check that the app holds every library module that the
 source loads, merging included. Then open the window (Windows only) and save a picture.
 
-    python release/try_app.py dist/BathyModel-1.4-windows.zip
+    python release/try_app.py dist/BathyModel-1.4.1-windows.zip
 """
 
 import glob
