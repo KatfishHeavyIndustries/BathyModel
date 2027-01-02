@@ -11,6 +11,7 @@ on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
 
 | Problem | Planned |
 |---|---|
+| The published 1.4 Windows app cannot start rasterio. GeoTIFFs with several bands, 64-bit values, LERC compression or over about 179 million cells fail, and so do merges that need converting to another coordinate system | Fixed in the source; needs a new release |
 | Merging `.xyz` files with lat/lon files is refused unless another file names a projected system | Not planned yet |
 | Different vertical datums are questioned when merging, but not converted; files that name none are assumed to match | Not planned yet |
 | `.xyz` files are assumed to share the coordinate system of the files they are merged with | Not planned yet |
@@ -18,6 +19,30 @@ on a Windows PC and printed a two-tile model of Pier 45, whose tiles line up.
 | A NetCDF or GeoTIFF that labels depths as heights cannot be corrected in a merge, only on its own with Z Values | Not planned yet |
 | The "Large overlap" warning compares bounding boxes, so it can overstate. Pier 45 and the harbour are reported as 55% but barely overlap | Not planned yet |
 | A label is only filled in automatically when the file name contains "Pier" and a number | Not planned yet |
+
+---
+
+## GeoTIFF errors in the Windows app (2027-01-02)
+
+**Fixed**
+- The packaged app left out `attr.validators` and `attr.converters`, which attrs 26.2.0
+  loads only when asked, so PyInstaller did not see them. rasterio needs them to start.
+  Every GeoTIFF went to the simpler reader, which cannot open some files. It also ignores
+  scale factors, and guesses depths where a file labels all-positive values as heights.
+- `try_app.py` passed because its GeoTIFFs gave the same model either way. It now also
+  compares the messages, tries a three-band GeoTIFF and a NetCDF file, and stops if the
+  source loads any library module that the app does not hold, merging included.
+
+**Ran on Linux, packaged with the same library versions**
+- The app from before the fix gives the reported errors for the La Jolla Canyon
+  GeoTIFF and for a made-up grid of 29,697 x 24,577 cells. The new checks stop it.
+- With the fix both load and are watertight. La Jolla and 11 made-up GeoTIFFs give the
+  same model as the source. The large one took 45 seconds and 1.8 GB; its preview,
+  from source, 43 seconds and 1.7 GB.
+- Test suite: 457 passed, 3 skipped (no window library in that setup).
+
+**Not tested:** a merge in the packaged app itself, only that it holds what one loads.
+The real Central SF Bay mosaic with this build; it ran from source on Windows before.
 
 ---
 

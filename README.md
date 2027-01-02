@@ -841,8 +841,9 @@ Run `pip install h5py` then rebuild the exe with PyInstaller.
 **GeoTIFF: "rasterio is not available"**
 
 The simpler built-in reader was used. That is fine for most files. Install
-rasterio for rotated grids and for merging different coordinate systems. In a
-packaged build, see [Building from Source](#building-from-source).
+rasterio for rotated grids, for images with several bands, and for merging
+different coordinate systems. The published 1.4 Windows app always says this,
+because part of rasterio was left out of it by mistake; newer builds hold all of it.
 
 **GeoTIFF: "missing geotransform tags"**
 
@@ -946,8 +947,8 @@ build-env\Scripts\python release\try_app.py dist\BathyModel-1.4-windows.zip
 `package.py` lists what is inside `dist\BathyModel.exe`, stops if anything is not
 accounted for, and makes the zip with the licences. When you change a version in
 `requirements.txt`, check the library versions named in `package.py` too.
-`try_app.py` makes models with the app and compares them with the same models made
-from source.
+`try_app.py` makes models with the app, compares them and its messages with the same
+models made from source, and checks that no library module the source loads is missing.
 
 ---
 
